@@ -89,13 +89,15 @@ fun SettingsScreen(vm: MainViewModel, onOpenLogin: () -> Unit) {
         pendingTestSeconds = null
         if (granted && pending != null) ReminderScheduler.scheduleTest(context, pending, settings.silentNotifications)
     }
+    fun canUseOverlayReminder(): Boolean =
+        settings.overlayReminder && OemNotificationHelper.hasOverlayPermission(context)
     fun requestNotificationPermissionIfNeeded() {
-        if (!hasNotificationPermission()) {
+        if (!hasNotificationPermission() && !canUseOverlayReminder()) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
     fun scheduleTestReminder(seconds: Int) {
-        if (!hasNotificationPermission()) {
+        if (!hasNotificationPermission() && !canUseOverlayReminder()) {
             pendingTestSeconds = 1
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {

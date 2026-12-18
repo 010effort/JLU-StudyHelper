@@ -293,7 +293,11 @@ fun CalendarScreen(vm: MainViewModel) {
                     }
                 }
                 dates.forEach { d ->
-                    val dayEvents = weekEvents.filter { it.start.toLocalDate() == d }
+                    val axisStartDt = LocalDateTime.of(d, LocalTime.of(8, 0))
+                    val axisEndDt = LocalDateTime.of(d, LocalTime.of(21, 30))
+                    val dayEvents = weekEvents.filter {
+                        it.start.toLocalDate() == d && it.end.isAfter(axisStartDt) && it.start.isBefore(axisEndDt)
+                    }
                     val lanes = layoutLanes(dayEvents)
                     BoxWithConstraints(
                         Modifier.weight(1f).height(totalHeight)
@@ -314,8 +318,10 @@ fun CalendarScreen(vm: MainViewModel) {
                             val laneInfo = lanes[ev.key] ?: (0 to 1)
                             val lane = laneInfo.first
                             val laneCount = laneInfo.second
-                            val startMin = ((ev.start.hour * 60 + ev.start.minute) - axisStart).coerceAtLeast(0)
-                            val durMin = Duration.between(ev.start, ev.end).toMinutes().coerceAtLeast(20)
+                            val visStart = if (ev.start.isBefore(axisStartDt)) axisStartDt else ev.start
+                            val visEnd = if (ev.end.isAfter(axisEndDt)) axisEndDt else ev.end
+                            val startMin = ((visStart.hour * 60 + visStart.minute) - axisStart).coerceIn(0, axisEnd - axisStart)
+                            val durMin = Duration.between(visStart, visEnd).toMinutes().coerceAtLeast(1)
                             val top = minuteScale * startMin.toFloat()
                             val blockH = (minuteScale * durMin.toFloat()).coerceAtMost((totalHeight - top).coerceAtLeast(20.dp))
                             val laneW = colWidth / laneCount.toFloat()

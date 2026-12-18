@@ -496,6 +496,23 @@ class LogicTest {
         assertEquals("李四", tasks[1].teacher)
     }
 
+    @Test fun oaSearchListResolvesRelativeHref() {
+        val html = """
+            <DIV class="li rel"><I></I>
+              <A class="font14" href="PortalInformation!getInformation.action?id=72090316&channelId=179577">关于做好2027年春季学期本科生排课、选课工作的通知</A>
+              <A class="column" href="#">本科生院</A>
+              <SPAN class="time">2026-11-17</SPAN>
+            </DIV>
+        """.trimIndent()
+        val list = cn.jlu.schedule.data.OaNoticeParser.parseList(
+            html,
+            "https://oa.jlu.edu.cn/defaultroot/PortalInformation!jldxList.action?searchnr=x&searchlx=0&startPage=1"
+        )
+        assertEquals(1, list.size)
+        assertTrue(list[0].url.startsWith("https://oa.jlu.edu.cn/defaultroot/PortalInformation!getInformation.action"))
+        assertEquals("本科生院", list[0].summary.split(" · ").first())
+    }
+
     @Test fun storageCompaction() {
         val notices = (1..250).map { i ->
             cn.jlu.schedule.data.Notice(
