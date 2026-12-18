@@ -6,8 +6,8 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,7 +16,10 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.KeyStore
+import java.util.concurrent.Executors
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -68,10 +71,12 @@ object CryptoStore {
 class AppRepository private constructor(app: Application) {
     private val appContext = app.applicationContext
     private val prefs = appContext.getSharedPreferences("jlu_schedule_prefs", Context.MODE_PRIVATE)
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; isLenient = true }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false; isLenient = true }
+    // 单线程串行落盘，避免并发更新时临时文件互相覆盖/丢失最新数据
+    private val ioExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "jlu-store") }
+    private val scope = CoroutineScope(SupervisorJob() + ioExecutor.asCoroutineDispatcher())
 
-    private val userFile = File(appContext.filesDir, "user_state.json")
+    val userFile = File(appContext.filesDir, "user_state.json")
 
     private val _user = MutableStateFlow(loadUser())
     val user: StateFlow<UserData> = _user.asStateFlow()
@@ -85,28 +90,29 @@ class AppRepository private constructor(app: Application) {
                 json.decodeFromString<UserData>(userFile.readText())
             } else UserData()
         }.getOrElse { UserData() }
-        // 清理旧版本遗留的演示账号/演示通知
+        // 清理旧版本遗留的演示账号/演示通知与临时文件
+        if (userFile.resolveSibling("user_state.json.tmp").exists()) {
+            runCatching { userFile.resolveSibling("user_state.json.tmp").delete() }
+        }
         var data = loaded
         if (data.account?.id == "demo" || data.account?.loginName == "demo") {
             data = UserData(subscriptions = data.subscriptions, events = data.events)
-            persistUser(data)
-            return data
         }
         if (data.notices.any { it.id.startsWith("demo-") }) {
             data = data.copy(notices = data.notices.filterNot { it.id.startsWith("demo-") })
-            persistUser(data)
         }
         // v1.5.9：取消旧版内置的默认订阅关键字（仅迁移一次，之后用户手动添加的关键词保留）
         if (!prefs.getBoolean("subs_default_removed_v1", false)) {
             prefs.edit().putBoolean("subs_default_removed_v1", true).apply()
             val legacyDefaults = setOf("推免", "奖学金", "选课", "考试", "停课")
             if (data.subscriptions.any { it.keyword in legacyDefaults }) {
-                val cleaned = data.copy(subscriptions = data.subscriptions.filterNot { it.keyword in legacyDefaults })
-                persistUser(cleaned)
-                return cleaned
+                data = data.copy(subscriptions = data.subscriptions.filterNot { it.keyword in legacyDefaults })
             }
         }
-        return data
+        // 旧版本可能保存了大量通知正文/查询结果，首次加载时压缩落盘
+        val compact = compactUserDataForStorage(data)
+        if (compact != loaded) persistUser(compact)
+        return compact
     }
 
     private fun loadSettings(): SettingsData {
@@ -121,12 +127,19 @@ class AppRepository private constructor(app: Application) {
     }
 
     private fun persistUser(data: UserData) {
+        val snapshot = compactUserDataForStorage(data)
         scope.launch {
             runCatching {
+                val text = json.encodeToString(snapshot)
                 val tmp = File(appContext.filesDir, "user_state.json.tmp")
-                tmp.writeText(json.encodeToString(data))
-                if (userFile.exists()) userFile.delete()
-                tmp.renameTo(userFile)
+                tmp.writeText(text)
+                val src = tmp.toPath()
+                val dst = userFile.toPath()
+                try {
+                    Files.move(src, dst, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                } catch (_: Exception) {
+                    Files.move(src, dst, StandardCopyOption.REPLACE_EXISTING)
+                }
             }
         }
     }
@@ -171,12 +184,12 @@ class AppRepository private constructor(app: Application) {
     }
 
     fun exportBackup(): String {
-        val copy = _user.value.copy(evalLogs = emptyList())
+        val copy = compactUserDataForStorage(_user.value).copy(evalLogs = emptyList())
         return json.encodeToString(copy)
     }
 
     fun importBackup(text: String): Result<UserData> = runCatching {
-        val data = json.decodeFromString<UserData>(text)
+        val data = compactUserDataForStorage(json.decodeFromString<UserData>(text))
         updateUser { data }
         data
     }
@@ -192,6 +205,33 @@ class AppRepository private constructor(app: Application) {
     }
 }
 
+/** 压缩持久化数据：限制通知条数与正文缓存数量、不保存临时查询结果、限制日志/历史长度。 */
+internal fun compactUserDataForStorage(data: UserData): UserData {
+    val notices = data.notices
+        .distinctBy { it.url.ifBlank { it.id } }
+        .sortedWith(compareByDescending<Notice> { it.isPinned }.thenByDescending { it.publishedAt })
+        .take(200)
+    val keepHtmlIds = notices
+        .sortedWith(compareByDescending<Notice> { it.fetchedAt }.thenByDescending { it.publishedAt })
+        .take(20)
+        .map { it.id }
+        .toSet()
+    val compactNotices = notices.map { n ->
+        val html = if (n.id in keepHtmlIds) n.contentHtml.take(200_000) else ""
+        if (html == n.contentHtml) n else n.copy(contentHtml = html)
+    }
+    return data.copy(
+        notices = compactNotices,
+        historicalNotices = data.historicalNotices
+            .distinctBy { it.url.ifBlank { it.id } }
+            .take(100)
+            .map { it.copy(contentHtml = "") },
+        classroomResults = emptyList(),
+        evalLogs = data.evalLogs.takeLast(20),
+        hiddenCourseIds = data.hiddenCourseIds.distinct().takeLast(500)
+    )
+}
+
 class JluApp : Application() {
     val repo: AppRepository by lazy { AppRepository.get(this) }
 
@@ -199,5 +239,18 @@ class JluApp : Application() {
         super.onCreate()
         runCatching { ReminderScheduler.ensureChannel(this) }
         runCatching { ReminderScheduler.scheduleNext(this, repo.user.value, repo.settings.value) }
+        // 清理超过 7 天的缓存文件与残留临时文件，降低长期占用
+        runCatching {
+            Thread {
+                runCatching {
+                    val cutoff = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
+                    cacheDir.listFiles()?.forEach { f ->
+                        if (f.lastModified() < cutoff) f.deleteRecursively()
+                    }
+                    val tmp = File(filesDir, "user_state.json.tmp")
+                    if (tmp.exists() && tmp.lastModified() < cutoff) tmp.delete()
+                }
+            }.start()
+        }
     }
 }

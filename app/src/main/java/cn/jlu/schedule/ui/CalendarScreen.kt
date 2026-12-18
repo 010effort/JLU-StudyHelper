@@ -32,9 +32,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -124,7 +124,7 @@ fun CalendarScreen(vm: MainViewModel) {
                 Text(sem.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = { editingCourse = null; editorOpen = true }) { Icon(Icons.Default.Add, contentDescription = "添加课程") }
-            IconButton(onClick = { editingEvent = null; eventEditorOpen = true }) { Icon(Icons.Default.Event, contentDescription = "添加日程") }
+            IconButton(onClick = { editingEvent = null; eventEditorOpen = true }) { Icon(Icons.Default.DateRange, contentDescription = "添加日程") }
         }
 
         // 今日课程
@@ -183,13 +183,13 @@ fun CalendarScreen(vm: MainViewModel) {
 
         // 周切换
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { if (week > 1) week-- }) { Icon(Icons.Default.ChevronLeft, contentDescription = "上一周") }
+            IconButton(onClick = { if (week > 1) week-- }) { Icon(Icons.Default.KeyboardArrowLeft, contentDescription = "上一周") }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("第 $week 周", style = MaterialTheme.typography.titleMedium)
                 Text("${dates.first().monthValue}月${dates.first().dayOfMonth}日 - ${dates.last().monthValue}月${dates.last().dayOfMonth}日", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             TextButton(onClick = { week = ScheduleLogic.currentWeek(sem).coerceIn(1, sem.totalWeeks) }) { Text("本周") }
-            IconButton(onClick = { if (week < sem.totalWeeks) week++ }) { Icon(Icons.Default.ChevronRight, contentDescription = "下一周") }
+            IconButton(onClick = { if (week < sem.totalWeeks) week++ }) { Icon(Icons.Default.KeyboardArrowRight, contentDescription = "下一周") }
         }
 
 // 周历（按真实时间比例排布：课程 + 当周考试）
@@ -508,7 +508,7 @@ private fun NoSemesterCalendar(vm: MainViewModel) {
                 Text("日历", style = MaterialTheme.typography.headlineSmall)
                 Text("登录后同步课表，也可先添加日程", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            IconButton(onClick = { editingEvent = null; eventEditorOpen = true }) { Icon(Icons.Default.Event, contentDescription = "添加日程") }
+            IconButton(onClick = { editingEvent = null; eventEditorOpen = true }) { Icon(Icons.Default.DateRange, contentDescription = "添加日程") }
         }
         Spacer(Modifier.height(10.dp))
         SectionCard(title = "我的日程") {

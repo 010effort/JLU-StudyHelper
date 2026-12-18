@@ -91,7 +91,7 @@ class JwWebFetcher(context: Context) {
         wv.settings.javaScriptEnabled = true
         wv.settings.domStorageEnabled = true
         wv.settings.userAgentString = CasClient.UA
-        wv.settings.cacheMode = WebSettings.LOAD_DEFAULT
+        wv.settings.cacheMode = WebSettings.LOAD_NO_CACHE
         wv.settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         CookieManager.getInstance().apply {
             setAcceptCookie(true)

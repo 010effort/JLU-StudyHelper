@@ -14,11 +14,11 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Business
-import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -139,9 +139,9 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
         )
         else -> {
             val items = listOf(
-                Triple("日历", Icons.Default.CalendarMonth, 0),
-                Triple("学业", Icons.Default.School, 1),
-                Triple("校园", Icons.Default.Business, 2),
+                Triple("日历", Icons.Default.DateRange, 0),
+                Triple("学业", Icons.Default.Star, 1),
+                Triple("校园", Icons.Default.Place, 2),
                 Triple("通知", Icons.Default.Notifications, 3),
                 Triple("我的", Icons.Default.Person, 4)
             )

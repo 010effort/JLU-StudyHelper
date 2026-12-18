@@ -94,6 +94,37 @@ class NoticeRepository {
         return result.values.sortedByDescending { it.publishedAt }
     }
 
+    /** 使用 OA 站内搜索（searchnr/searchlx/searchDate）搜索历史通知，支持分页继续搜索。 */
+    suspend fun searchOaHistory(
+        keyword: String,
+        startPage: Int,
+        maxPages: Int = 5,
+        searchLx: Int = 0,
+        searchDate: String = "",
+        excludeUrls: Set<String> = emptySet()
+    ): Pair<List<Notice>, Int> = withContext(Dispatchers.IO) {
+        val q = keyword.trim()
+        if (q.isEmpty()) return@withContext emptyList<Notice>() to startPage
+        val found = LinkedHashMap<String, Notice>()
+        var page = startPage.coerceAtLeast(1)
+        val stopPage = page + maxPages.coerceAtLeast(1) - 1
+        val encodedQuery = java.net.URLEncoder.encode(q, "UTF-8")
+        val encodedDate = java.net.URLEncoder.encode(searchDate.trim(), "UTF-8")
+        val lx = searchLx.coerceIn(0, 2)
+        while (page <= stopPage && found.size < 20) {
+            val url = "https://oa.jlu.edu.cn/defaultroot/PortalInformation!jldxList.action" +
+                "?searchnr=$encodedQuery&searchlx=$lx&searchDate=$encodedDate&startPage=$page"
+            val html = runCatching { getHtml(url, "https://oa.jlu.edu.cn/") }.getOrNull().orEmpty()
+            if (html.isBlank()) break
+            val list = OaNoticeParser.parseList(html, url, limit = 40)
+            if (list.isEmpty()) break
+            list.filter { it.url !in excludeUrls }
+                .forEach { found.putIfAbsent(it.url, it.copy(searchKeyword = q)) }
+            page++
+        }
+        found.values.toList() to page
+    }
+
     suspend fun fetchDetail(url: String): NoticeDetail? = withContext(Dispatchers.IO) {
         runCatching {
             val html = getHtml(url, if (url.contains("oa.jlu.edu.cn")) "https://oa.jlu.edu.cn/" else null)

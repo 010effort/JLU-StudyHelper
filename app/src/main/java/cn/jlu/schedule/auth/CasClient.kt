@@ -265,7 +265,8 @@ class PersistentCookieJar(context: Context) : CookieJar {
 
     private fun save(list: List<Cookie>) {
         val arr = JSONArray()
-        list.forEach { c ->
+        val now = System.currentTimeMillis()
+        list.filter { it.expiresAt > now }.forEach { c ->
             val o = JSONObject()
             o.put("name", c.name)
             o.put("value", c.value)
@@ -297,7 +298,7 @@ class PersistentCookieJar(context: Context) : CookieJar {
         if (nc.expiresAt > System.currentTimeMillis()) current.add(nc)
     }
 
-    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+    @Synchronized override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
         val current = load().toMutableList()
         cookies.forEach { nc -> putReplacing(current, nc) }
         save(current)
@@ -313,13 +314,13 @@ class PersistentCookieJar(context: Context) : CookieJar {
         return dedup.values.toList()
     }
 
-    fun add(cookie: Cookie) {
+    @Synchronized fun add(cookie: Cookie) {
         val current = load().toMutableList()
         putReplacing(current, cookie)
         save(current)
     }
 
-    fun addAll(cookies: List<Cookie>) {
+    @Synchronized fun addAll(cookies: List<Cookie>) {
         if (cookies.isEmpty()) return
         val current = load().toMutableList()
         cookies.forEach { putReplacing(current, it) }
@@ -333,7 +334,7 @@ class PersistentCookieJar(context: Context) : CookieJar {
         all().filter { c -> hosts.any { h -> c.domain.removePrefix(".") == h.removePrefix(".") || h.endsWith(c.domain.removePrefix(".")) } }
             .map { it.expiresAt }.filter { it in 1 until Long.MAX_VALUE / 2 }.minOrNull()
 
-    fun clear() = prefs.edit().remove("cookies").apply()
+    @Synchronized fun clear() = prefs.edit().remove("cookies").apply()
 }
 
 sealed class PrimaryLoginResult {

@@ -88,6 +88,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _noticeLoading = MutableStateFlow(false)
     val noticeLoading: StateFlow<Boolean> = _noticeLoading.asStateFlow()
 
+    private val _noticeMoreLoading = MutableStateFlow(false)
+    val noticeMoreLoading: StateFlow<Boolean> = _noticeMoreLoading.asStateFlow()
+    private var noticeMoreQuery = ""
+    private var noticeMoreNextPage = 1
+
     private val _classroomQuery = MutableStateFlow(ClassroomQuery())
     val classroomQuery: StateFlow<ClassroomQuery> = _classroomQuery.asStateFlow()
 
@@ -607,7 +612,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 repo.updateUser { u ->
                     u.copy(
                         textbookEvalTasks = u.textbookEvalTasks.map { if (it.wid == wid) it.copy(status = "已评价") else it },
-                        evalLogs = u.evalLogs + EvalLog("log-${UUID.randomUUID()}", "教材评价", "${task.courseName}/${task.bookName}", "已提交（模板：$template）")
+                        evalLogs = (u.evalLogs + EvalLog("log-${UUID.randomUUID()}", "教材评价", "${task.courseName}/${task.bookName}", "已提交（模板：$template）")).takeLast(20)
                     )
                 }
                 success++
@@ -632,7 +637,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 repo.updateUser { u ->
                     u.copy(
                         teachingEvalTasks = u.teachingEvalTasks.map { if (it.id == id) it.copy(status = "已评价") else it },
-                        evalLogs = u.evalLogs + EvalLog("log-${UUID.randomUUID()}", "教师评教", "${task.courseName}/${task.teacher}", "已提交（模板：$template）")
+                        evalLogs = (u.evalLogs + EvalLog("log-${UUID.randomUUID()}", "教师评教", "${task.courseName}/${task.teacher}", "已提交（模板：$template）")).takeLast(20)
                     )
                 }
                 success++
@@ -659,7 +664,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         val prev = oldByUrl[n.url]
                         if (prev != null) n.copy(isRead = prev.isRead, isPinned = prev.isPinned || n.isPinned, contentHtml = prev.contentHtml, attachments = prev.attachments.ifEmpty { n.attachments }) else n
                     }
-                    val combined = mergedReal.distinctBy { it.url }.sortedWith(compareByDescending<Notice> { it.isPinned }.thenByDescending { it.publishedAt })
+                    val combined = mergedReal.distinctBy { it.url }.sortedWith(compareByDescending<Notice> { it.isPinned }.thenByDescending { it.publishedAt }).take(200)
                     u.copy(notices = combined, noticeFetchedAt = System.currentTimeMillis())
                 }
                 _message.value = "通知已更新"
@@ -670,29 +675,74 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun searchMoreNotices(keyword: String, searchLx: Int = 0, searchDate: String = "") {
+        val q = keyword.trim()
+        if (q.isEmpty() || _noticeMoreLoading.value) return
+        viewModelScope.launch {
+            _noticeMoreLoading.value = true
+            val cursorKey = "$searchLx|$searchDate|$q"
+            if (noticeMoreQuery != cursorKey) {
+                noticeMoreQuery = cursorKey
+                noticeMoreNextPage = 1
+            }
+            val exclude = (repo.user.value.notices + repo.user.value.historicalNotices).map { it.url }.toSet()
+            val res = runCatching {
+                noticeRepo.searchOaHistory(q, noticeMoreNextPage, 5, searchLx, searchDate, exclude)
+            }.getOrNull()
+            if (res != null) {
+                noticeMoreNextPage = res.second
+                if (res.first.isNotEmpty()) {
+                    repo.updateUser { u ->
+                        val merged = (res.first + u.historicalNotices)
+                            .distinctBy { it.url.ifBlank { it.id } }
+                            .take(100)
+                        u.copy(historicalNotices = merged)
+                    }
+                    _message.value = "已找到更多历史通知"
+                } else {
+                    _message.value = "未找到更多历史通知，可继续搜索"
+                }
+            } else {
+                _message.value = "搜索更多通知失败，请检查网络"
+            }
+            _noticeMoreLoading.value = false
+        }
+    }
+
     fun markAllNoticesRead() {
-        val hasUnread = repo.user.value.notices.any { !it.isRead }
-        if (!hasUnread) return
-        repo.updateUser { u -> u.copy(notices = u.notices.map { it.copy(isRead = true) }) }
+        val u = repo.user.value
+        if ((u.notices + u.historicalNotices).none { !it.isRead }) return
+        repo.updateUser {
+            it.copy(
+                notices = it.notices.map { n -> n.copy(isRead = true) },
+                historicalNotices = it.historicalNotices.map { n -> n.copy(isRead = true) }
+            )
+        }
         _message.value = "已全部标为已读"
     }
 
     fun openNotice(notice: Notice) {
         if (!notice.isRead) {
-            repo.updateUser { u -> u.copy(notices = u.notices.map { if (it.id == notice.id) it.copy(isRead = true) else it }) }
+            repo.updateUser { u ->
+                u.copy(
+                    notices = u.notices.map { if (it.id == notice.id) it.copy(isRead = true) else it },
+                    historicalNotices = u.historicalNotices.map { if (it.id == notice.id) it.copy(isRead = true) else it }
+                )
+            }
         }
         if (notice.contentHtml.isBlank()) {
             viewModelScope.launch {
                 val detail = noticeRepo.fetchDetail(notice.url)
                 if (detail != null) {
                     repo.updateUser { u ->
-                        u.copy(notices = u.notices.map {
-                            if (it.id == notice.id) it.copy(
-                                contentHtml = detail.html,
-                                attachments = detail.attachments,
-                                isRead = true
-                            ) else it
-                        })
+                        u.copy(
+                            notices = u.notices.map {
+                                if (it.id == notice.id) it.copy(contentHtml = detail.html, attachments = detail.attachments, isRead = true) else it
+                            },
+                            historicalNotices = u.historicalNotices.map {
+                                if (it.id == notice.id) it.copy(contentHtml = detail.html, attachments = detail.attachments, isRead = true) else it
+                            }
+                        )
                     }
                 }
             }

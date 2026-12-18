@@ -62,23 +62,36 @@ fun subscribedHit(notice: Notice, keywords: List<String>): Boolean {
 fun NoticesScreen(vm: MainViewModel, onOpen: (Notice) -> Unit) {
     val user by vm.user.collectAsStateWithLifecycle()
     val loading by vm.noticeLoading.collectAsStateWithLifecycle()
+    val moreLoading by vm.noticeMoreLoading.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("全部") }
     var unreadOnly by remember { mutableStateOf(false) }
     var subscribedOnly by remember { mutableStateOf(false) }
     var showAddKeyword by remember { mutableStateOf(false) }
     var newKeyword by remember { mutableStateOf("") }
+    var showMoreDialog by remember { mutableStateOf(false) }
+    var moreSearchLx by remember { mutableStateOf(0) } // OA: 0 标题 / 1 组织 / 2 内容
+    var moreSearchDate by remember { mutableStateOf("") } // OA: "" 全部 / 1 近一月 / 6 近半年 / 12 近一年
 
     val enabledKeywords = remember(user.subscriptions) { user.subscriptions.filter { it.enabled }.map { it.keyword } }
-    val categories = remember(user.notices) { listOf("全部") + user.notices.map { it.category }.distinct() }
-    val filtered = user.notices.filter { n ->
+    val categories = remember(user.notices, user.historicalNotices) {
+        listOf("全部") + (user.notices + user.historicalNotices).map { it.category }.distinct()
+    }
+    val searchPool = remember(user.notices, user.historicalNotices, query) {
+        if (query.isBlank()) user.notices
+        else (user.notices + user.historicalNotices).distinctBy { it.id }
+    }
+    val filtered = searchPool.filter { n ->
         (category == "全部" || n.category == category) &&
             (!unreadOnly || !n.isRead) &&
             (!subscribedOnly || subscribedHit(n, enabledKeywords)) &&
-            (query.isBlank() || n.title.contains(query, true) || n.summary.contains(query, true) || n.source.contains(query, true))
+            (query.isBlank() || n.title.contains(query, true) || n.summary.contains(query, true) ||
+                n.source.contains(query, true) || n.searchKeyword.equals(query.trim(), true))
     }.sortedWith(compareByDescending<Notice> { it.isPinned }.thenByDescending { it.publishedAt })
 
-    val hasUnread = remember(user.notices) { user.notices.any { !it.isRead } }
+    val hasUnread = remember(user.notices, user.historicalNotices) {
+        (user.notices + user.historicalNotices).any { !it.isRead }
+    }
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Spacer(Modifier.height(10.dp)) }
@@ -108,7 +121,7 @@ fun NoticesScreen(vm: MainViewModel, onOpen: (Notice) -> Unit) {
             OutlinedTextField(
                 query, { query = it },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                label = { Text("搜索标题 / 摘要 / 来源（本地全文）") },
+                label = { Text("搜索标题 / 摘要 / 来源（本地数据）") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -165,7 +178,72 @@ fun NoticesScreen(vm: MainViewModel, onOpen: (Notice) -> Unit) {
             }
         }
         if (filtered.isEmpty()) item { EmptyState("没有符合条件的通知，下拉或点击右上角刷新抓取最新通知") }
+        if (query.isNotBlank()) {
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (moreLoading) {
+                        CircularProgressIndicator(Modifier.width(18.dp).height(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("正在搜索更多通知…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        TextButton(onClick = { showMoreDialog = true }) { Text("搜索更多通知") }
+                    }
+                }
+            }
+        }
         item { Spacer(Modifier.height(16.dp)) }
+    }
+
+    if (showMoreDialog) {
+        AlertDialog(
+            onDismissRequest = { showMoreDialog = false },
+            title = { Text("搜索更多通知") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("搜索范围（OA 站内搜索）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(0 to "标题", 2 to "内容", 1 to "组织").forEach { (value, label) ->
+                            FilterChip(
+                                selected = moreSearchLx == value,
+                                onClick = { moreSearchLx = value },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    Text("时间范围", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("" to "全部", "1" to "近一月", "6" to "近半年", "12" to "近一年").forEach { (value, label) ->
+                            FilterChip(
+                                selected = moreSearchDate == value,
+                                onClick = { moreSearchDate = value },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    Text("关键词：${query.trim()}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        vm.searchMoreNotices(query.trim(), moreSearchLx, moreSearchDate)
+                        showMoreDialog = false
+                    },
+                    enabled = query.isNotBlank() && !moreLoading
+                ) { Text("搜索") }
+            },
+            dismissButton = { TextButton(onClick = { showMoreDialog = false }) { Text("取消") } }
+        )
     }
 
     if (showAddKeyword) {
@@ -191,7 +269,7 @@ fun NoticesScreen(vm: MainViewModel, onOpen: (Notice) -> Unit) {
 @Composable
 fun NoticeDetailScreen(vm: MainViewModel, notice: Notice, onBack: () -> Unit) {
     val user by vm.user.collectAsStateWithLifecycle()
-    val current = user.notices.firstOrNull { it.id == notice.id } ?: notice
+    val current = (user.notices + user.historicalNotices).firstOrNull { it.id == notice.id } ?: notice
     val context = LocalContext.current
     val paragraphs = remember(current.contentHtml) {
         if (current.contentHtml.isBlank()) emptyList()

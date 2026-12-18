@@ -180,7 +180,8 @@ data class Notice(
     val attachments: List<String> = emptyList(),
     val isRead: Boolean = false,
     val isPinned: Boolean = false,
-    val fetchedAt: Long = 0L
+    val fetchedAt: Long = 0L,
+    val searchKeyword: String = "" // 通过 OA 站内搜索获取的历史通知所匹配的关键字
 )
 
 @Serializable
@@ -248,6 +249,7 @@ data class UserData(
     val academicCourses: List<AcademicCourse> = emptyList(),
     val classroomResults: List<ClassroomRoom> = emptyList(),
     val notices: List<Notice> = emptyList(),
+    val historicalNotices: List<Notice> = emptyList(), // 搜索更多后缓存的历史通知
     val subscriptions: List<NoticeSubscription> = defaultSubscriptions(),
     val evalLogs: List<EvalLog> = emptyList(),
     val lastSyncAt: Long = 0L,

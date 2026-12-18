@@ -496,6 +496,36 @@ class LogicTest {
         assertEquals("李四", tasks[1].teacher)
     }
 
+    @Test fun storageCompaction() {
+        val notices = (1..250).map { i ->
+            cn.jlu.schedule.data.Notice(
+                id = "n$i", source = "s", category = "c", title = "t$i", url = "https://example.com/$i",
+                publishedAt = "2026-12-01", contentHtml = "<p>x</p>".repeat(50), fetchedAt = i.toLong()
+            )
+        }
+        val data = UserData(
+            notices = notices,
+            historicalNotices = (1..120).map { i ->
+                cn.jlu.schedule.data.Notice(
+                    id = "h$i", source = "s", category = "c", title = "h$i", url = "https://example.com/h/$i",
+                    publishedAt = "2026-01-01", contentHtml = "<p>h</p>", fetchedAt = 0L
+                )
+            },
+            classroomResults = listOf(cn.jlu.schedule.data.ClassroomRoom("A", "101")),
+            evalLogs = (1..150).map { cn.jlu.schedule.data.EvalLog("l$it", "t", "x", "r") },
+            hiddenCourseIds = (1..600).map { "c$it" }
+        )
+        val compact = cn.jlu.schedule.data.compactUserDataForStorage(data)
+        assertEquals(200, compact.notices.size)
+        assertEquals(20, compact.notices.count { it.contentHtml.isNotEmpty() })
+        assertEquals(100, compact.historicalNotices.size)
+        assertTrue(compact.historicalNotices.all { it.contentHtml.isEmpty() })
+        assertTrue(compact.classroomResults.isEmpty())
+        assertEquals(20, compact.evalLogs.size)
+        assertEquals(500, compact.hiddenCourseIds.size)
+        assertEquals(200, compact.notices.map { it.url }.distinct().size)
+    }
+
     private fun cn.jlu.schedule.data.UserData.settingsForTest() = cn.jlu.schedule.data.defaultPeriodTimes()
 
 /** 单元测试用的最小夹具（不依赖应用内演示数据）。 */
