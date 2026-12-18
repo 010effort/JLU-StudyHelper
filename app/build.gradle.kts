@@ -13,8 +13,8 @@ android {
         applicationId = "cn.jlu.schedule"
         minSdk = 26
         targetSdk = 36
-        versionCode = 45
-        versionName = "1.5.19"
+        versionCode = 47
+        versionName = "1.5.21"
     }
 
     buildTypes {

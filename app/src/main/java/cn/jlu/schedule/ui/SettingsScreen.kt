@@ -126,13 +126,13 @@ fun SettingsScreen(vm: MainViewModel, onOpenLogin: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(acc?.displayName ?: "未登录", style = MaterialTheme.typography.titleMedium)
-                    if (!user.isDemo && acc != null) {
+                    if (acc != null) {
                         Text(acc.loginName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                Button(onClick = onOpenLogin) { Text(if (user.isDemo) "登录教务" else "重新登录") }
+                Button(onClick = onOpenLogin) { Text(if (acc == null) "登录教务" else "重新登录") }
             }
-            if (!user.isDemo) {
+            if (acc != null) {
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = { vm.logout() }) { Text("退出登录") }
             }
@@ -371,17 +371,13 @@ fun SettingsScreen(vm: MainViewModel, onOpenLogin: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Text("测试提醒", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = { scheduleTestReminder(1) },
                     contentPadding = compact
-                ) { Text("发送示例提醒") }
+                ) { Text("发送测试提醒") }
                 Text("1 秒后触发", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Spacer(Modifier.height(4.dp))
-            Text("到点通过悬浮窗或系统通知提醒", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         SectionCard(title = "通知与保活") {
@@ -426,8 +422,6 @@ fun SettingsScreen(vm: MainViewModel, onOpenLogin: () -> Unit) {
                 )
             }
             Spacer(Modifier.height(6.dp))
-            Text("设备：${OemNotificationHelper.brandLabel()}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(2.dp))
             Text(
                 "通知：${if (notifOk) "已开启" else "未开启"} · 精确闹钟：${if (exactOk) "可用" else "受限"} · 电池优化：${if (batteryOk) "已忽略" else "未忽略"}",
                 style = MaterialTheme.typography.bodySmall,

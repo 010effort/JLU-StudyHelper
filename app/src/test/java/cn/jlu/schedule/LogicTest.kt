@@ -1,10 +1,16 @@
 package cn.jlu.schedule
 
 import cn.jlu.schedule.auth.CasCrypto
+import cn.jlu.schedule.data.AcademicCourse
+import cn.jlu.schedule.data.AcademicOverview
+import cn.jlu.schedule.data.Account
 import cn.jlu.schedule.data.CourseSection
-import cn.jlu.schedule.data.DemoData
+import cn.jlu.schedule.data.Exam
+import cn.jlu.schedule.data.GradeRecord
 import cn.jlu.schedule.data.Meeting
 import cn.jlu.schedule.data.ScheduleAdjust
+import cn.jlu.schedule.data.Semester
+import cn.jlu.schedule.data.UserData
 import cn.jlu.schedule.domain.AcademicLogic
 import cn.jlu.schedule.domain.GpaLogic
 import cn.jlu.schedule.domain.GpaScheme
@@ -34,7 +40,7 @@ class LogicTest {
     }
 
     @Test fun scheduleDates() {
-        val sem = DemoData.userData().semesters.last()
+        val sem = Fixtures.semester()
         assertEquals(LocalDate.of(2026, 9, 7), ScheduleLogic.parseStartMonday(sem))
         assertEquals(1, ScheduleLogic.currentWeek(sem, LocalDate.of(2026, 9, 7)))
         assertEquals(15, ScheduleLogic.currentWeek(sem, LocalDate.of(2026, 12, 18)))
@@ -52,7 +58,7 @@ class LogicTest {
     }
 
     @Test fun gpaCalculations() {
-        val grades = DemoData.userData().grades
+        val grades = Fixtures.userData().grades
         val official = GpaLogic.gpa(grades, GpaScheme.OFFICIAL)
         assertNotNull(official)
         assertTrue(official!! in 2.5..3.8)
@@ -65,7 +71,7 @@ class LogicTest {
     }
 
     @Test fun academicProjection() {
-        val data = DemoData.userData()
+        val data = Fixtures.userData()
         val overview = data.academic!!
         val recs = AcademicLogic.recommendations(data.academicCourses)
         assertTrue(recs.isNotEmpty())
@@ -154,7 +160,7 @@ class LogicTest {
     }
 
     @Test fun icsExportContainsEvents() {
-        val data = DemoData.userData()
+        val data = Fixtures.userData()
         val sem = data.semesters.last()
         val ics = IcsBuilder.build(
             data.courses.filter { it.semesterId == sem.id },
@@ -411,7 +417,7 @@ class LogicTest {
     }
 
     @Test fun reminderLogic() {
-        val data = DemoData.userData()
+        val data = Fixtures.userData()
         val settings = cn.jlu.schedule.data.SettingsData(
             classReminderEnabled = true, classReminderMinutes = 10, examReminderEnabled = false
         )
@@ -428,7 +434,7 @@ class LogicTest {
         assertEquals(LocalDateTime.of(2026, 9, 7, 9, 50), next2!!.triggerAt)
         // 考试前提醒
         val examUser = data.copy(exams = listOf(
-            cn.jlu.schedule.data.Exam("e1", DemoData.SEM_ID, "高等数学", "2026-09-10 09:00", "2026-09-10 11:00", "逸夫楼 A101", "12")
+            cn.jlu.schedule.data.Exam("e1", Fixtures.SEM_ID, "高等数学", "2026-09-10 09:00", "2026-09-10 11:00", "逸夫楼 A101", "12")
         ))
         val examSettings = cn.jlu.schedule.data.SettingsData(classReminderEnabled = false, examReminderEnabled = true, examReminderMinutes = 30)
         val ex = cn.jlu.schedule.data.ReminderLogic.nextReminder(examUser, examSettings, LocalDateTime.of(2026, 9, 10, 8, 0))
@@ -491,4 +497,61 @@ class LogicTest {
     }
 
     private fun cn.jlu.schedule.data.UserData.settingsForTest() = cn.jlu.schedule.data.defaultPeriodTimes()
+
+/** 单元测试用的最小夹具（不依赖应用内演示数据）。 */
+private object Fixtures {
+    const val SEM_ID = "2026-2027-1"
+
+    fun semester() = Semester(SEM_ID, "2026-2027学年第1学期", "2026-09-07", 18, true)
+
+    fun userData(): UserData {
+        val sem = semester()
+        val courses = listOf(
+            CourseSection(
+                id = "c1", semesterId = SEM_ID, courseCode = "MATH", name = "高等数学",
+                teacher = "张三", credits = 5.0, meetings = listOf(
+                    Meeting("1-16周", 1, 1, 2, "逸夫楼101", "张三"),
+                    Meeting("1-16周", 3, 3, 4, "逸夫楼101", "张三")
+                )
+            ),
+            CourseSection(
+                id = "c2", semesterId = SEM_ID, courseCode = "PHYS", name = "大学物理",
+                teacher = "王五", credits = 3.0, meetings = listOf(
+                    Meeting("1-16周", 1, 3, 4, "第三教学楼201", "王五")
+                )
+            ),
+            CourseSection(
+                id = "c3", semesterId = SEM_ID, courseCode = "CS", name = "数据结构",
+                teacher = "李四", credits = 4.0, meetings = listOf(
+                    Meeting("1-16周", 2, 1, 2, "第三教学楼301", "李四")
+                )
+            )
+        )
+        val grades = listOf(
+            GradeRecord("g1", "2026-2027-1", "MATH", "高等数学", 5.0, 85.0, "85", 3.6, "必修", true),
+            GradeRecord("g2", "2026-2027-1", "CS", "数据结构", 4.0, 92.0, "92", 4.0, "必修", true),
+            GradeRecord("g3", "2025-2026-2", "PHYS", "大学物理", 3.0, 55.0, "55", 0.0, "必修", false)
+        )
+        val academic = AcademicOverview(
+            planName = "测试培养方案",
+            required = 160.0, earned = 100.0, selecting = 10.0, percent = 68.75,
+            calcTime = "2026-12-18 10:00:00"
+        )
+        val academicCourses = listOf(
+            AcademicCourse("a1", "专业必修", "高等数学", 4.0, status = "未通过", nature = "必修"),
+            AcademicCourse("a2", "专业必修", "线性代数", 3.0, status = "未修", nature = "必修"),
+            AcademicCourse("a3", "通识选修", "音乐鉴赏", 2.0, status = "未修", nature = "选修")
+        )
+        return UserData(
+            account = Account("test", "test", "测试用户", "21230415"),
+            semesters = listOf(sem),
+            currentSemesterId = SEM_ID,
+            courses = courses,
+            exams = listOf(Exam("e1", SEM_ID, "离散数学Ⅱ", "2026-09-10 09:00", "2026-09-10 11:00", "逸夫楼 A101", "12")),
+            grades = grades,
+            academic = academic,
+            academicCourses = academicCourses
+        )
+    }
+}
 }

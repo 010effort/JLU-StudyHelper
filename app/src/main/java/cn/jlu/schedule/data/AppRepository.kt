@@ -83,19 +83,30 @@ class AppRepository private constructor(app: Application) {
         val loaded = runCatching {
             if (userFile.exists()) {
                 json.decodeFromString<UserData>(userFile.readText())
-            } else DemoData.userData()
-        }.getOrElse { DemoData.userData() }
+            } else UserData()
+        }.getOrElse { UserData() }
+        // 清理旧版本遗留的演示账号/演示通知
+        var data = loaded
+        if (data.account?.id == "demo" || data.account?.loginName == "demo") {
+            data = UserData(subscriptions = data.subscriptions, events = data.events)
+            persistUser(data)
+            return data
+        }
+        if (data.notices.any { it.id.startsWith("demo-") }) {
+            data = data.copy(notices = data.notices.filterNot { it.id.startsWith("demo-") })
+            persistUser(data)
+        }
         // v1.5.9：取消旧版内置的默认订阅关键字（仅迁移一次，之后用户手动添加的关键词保留）
         if (!prefs.getBoolean("subs_default_removed_v1", false)) {
             prefs.edit().putBoolean("subs_default_removed_v1", true).apply()
             val legacyDefaults = setOf("推免", "奖学金", "选课", "考试", "停课")
-            if (loaded.subscriptions.any { it.keyword in legacyDefaults }) {
-                val cleaned = loaded.copy(subscriptions = loaded.subscriptions.filterNot { it.keyword in legacyDefaults })
+            if (data.subscriptions.any { it.keyword in legacyDefaults }) {
+                val cleaned = data.copy(subscriptions = data.subscriptions.filterNot { it.keyword in legacyDefaults })
                 persistUser(cleaned)
                 return cleaned
             }
         }
-        return loaded
+        return data
     }
 
     private fun loadSettings(): SettingsData {
@@ -145,10 +156,6 @@ class AppRepository private constructor(app: Application) {
         _settings.value = next
         persistSettings(next)
         runCatching { ReminderScheduler.scheduleNext(appContext, _user.value, next) }
-    }
-
-    fun resetDemo() {
-        updateUser { DemoData.userData() }
     }
 
     fun logout() {

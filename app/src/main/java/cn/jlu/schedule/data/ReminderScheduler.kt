@@ -183,13 +183,13 @@ object ReminderScheduler {
         ensureChannel(appContext)
         val seconds = delaySeconds.coerceIn(0, 3600)
         if (seconds == 0) {
-            showNotification(appContext, "测试提醒", "这是一条示例提醒，通知功能正常", silent)
+            showNotification(appContext, "测试提醒", "提醒功能正常", silent)
             return
         }
         val am = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val intent = Intent(appContext, ReminderReceiver::class.java).setAction(ACTION_TEST).apply {
             putExtra("title", "测试提醒")
-            putExtra("body", "这是一条示例提醒，通知功能正常")
+            putExtra("body", "提醒功能正常")
             putExtra("kind", "test")
             putExtra("silent", silent)
         }

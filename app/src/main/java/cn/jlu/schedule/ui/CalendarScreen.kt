@@ -1,5 +1,7 @@
 package cn.jlu.schedule.ui
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Event
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -62,6 +65,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.jlu.schedule.MainViewModel
 import cn.jlu.schedule.data.CourseSection
 import cn.jlu.schedule.data.Meeting
+import cn.jlu.schedule.data.ScheduleEvent
 import cn.jlu.schedule.domain.CourseOccurrence
 import cn.jlu.schedule.domain.ScheduleLogic
 import java.time.LocalDate
@@ -83,13 +87,16 @@ fun CalendarScreen(vm: MainViewModel) {
     val context = LocalContext.current
     val sem = user.semesters.firstOrNull { it.id == user.currentSemesterId } ?: user.semesters.lastOrNull()
     if (sem == null) {
-        EmptyState("暂无学期信息，请登录后同步")
+        NoSemesterCalendar(vm)
         return
     }
     var week by remember(sem.id) { mutableIntStateOf(ScheduleLogic.currentWeek(sem).coerceIn(1, sem.totalWeeks)) }
     var editorOpen by remember { mutableStateOf(false) }
     var editingCourse by remember { mutableStateOf<CourseSection?>(null) }
     var selected by remember { mutableStateOf<CourseOccurrence?>(null) }
+    var eventEditorOpen by remember { mutableStateOf(false) }
+    var editingEvent by remember { mutableStateOf<ScheduleEvent?>(null) }
+    var selectedEvent by remember { mutableStateOf<ScheduleEvent?>(null) }
 
     val courses = user.courses.filter { it.semesterId == sem.id }
     val weekOccurrences = remember(courses, sem, week) { ScheduleLogic.occurrences(courses, sem, week) }
@@ -117,6 +124,7 @@ fun CalendarScreen(vm: MainViewModel) {
                 Text(sem.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = { editingCourse = null; editorOpen = true }) { Icon(Icons.Default.Add, contentDescription = "添加课程") }
+            IconButton(onClick = { editingEvent = null; eventEditorOpen = true }) { Icon(Icons.Default.Event, contentDescription = "添加日程") }
         }
 
         // 今日课程
@@ -188,7 +196,7 @@ fun CalendarScreen(vm: MainViewModel) {
         val now by produceState(initialValue = LocalDateTime.now()) {
             while (true) { delay(30_000); value = LocalDateTime.now() }
         }
-        val weekEvents = remember(courses, sem, week, user.exams, settings.periodTimes, weekOccurrences, dates) {
+        val weekEvents = remember(courses, sem, week, user.exams, user.events, settings.periodTimes, weekOccurrences, dates) {
             val list = ArrayList<CalEvent>()
             weekOccurrences.forEach { occ ->
                 val s = eventDateTime(occ.date, occ.meeting.startPeriod, true, settings.periodTimes)
@@ -218,6 +226,24 @@ fun CalendarScreen(vm: MainViewModel) {
                     key = "e-${ex.id}", title = ex.courseName, subtitle = sub,
                     start = s, end = e, isExam = true, color = ExamColor, occ = null,
                     cancelled = false, note = ex.note
+                ))
+            }
+            // 自定义日程：按指定日期与起止时间显示，样式与考试块一致
+            user.events.filter { it.semesterId.isBlank() || it.semesterId == sem.id }.forEach { ev ->
+                val d = runCatching { LocalDate.parse(ev.date) }.getOrNull() ?: return@forEach
+                if (d < firstDate || d > lastDate) return@forEach
+                val st = runCatching { LocalTime.parse(ev.startTime) }.getOrNull() ?: return@forEach
+                val en0 = runCatching { LocalTime.parse(ev.endTime) }.getOrNull()
+                val en = if (en0 != null && en0.isAfter(st)) en0 else st.plusMinutes(45)
+                val sub = listOf(
+                    ev.location.takeIf { it.isNotBlank() },
+                    ev.note.takeIf { it.isNotBlank() }
+                ).filterNotNull().joinToString(" · ")
+                list.add(CalEvent(
+                    key = "ev-${ev.id}", title = ev.title, subtitle = sub,
+                    start = LocalDateTime.of(d, st), end = LocalDateTime.of(d, en),
+                    isExam = true, color = EventColor, occ = null,
+                    cancelled = false, note = ev.note, event = ev
                 ))
             }
             list
@@ -323,7 +349,10 @@ fun CalendarScreen(vm: MainViewModel) {
                                     .width(laneW - 1.dp)
                                     .height(blockH)
                                     .then(bg)
-                                    .clickable(enabled = ev.occ != null) { ev.occ?.let { selected = it } }
+                                    .clickable(enabled = ev.occ != null || ev.event != null) {
+                                        ev.occ?.let { selected = it }
+                                        ev.event?.let { selectedEvent = it }
+                                    }
                                     .padding(horizontal = 2.dp, vertical = 1.dp)
                             ) {
                                 Text(
@@ -374,6 +403,55 @@ fun CalendarScreen(vm: MainViewModel) {
         )
     }
 
+    if (eventEditorOpen) {
+        EventEditorDialog(
+            initial = editingEvent,
+            defaultDate = today,
+            onDismiss = { eventEditorOpen = false },
+            onSave = { title, date, start, end, location, note ->
+                vm.saveEvent(editingEvent, title, date, start, end, location, note)
+                eventEditorOpen = false
+            },
+            onDelete = editingEvent?.let { ev ->
+                {
+                    vm.deleteEvent(ev.id)
+                    eventEditorOpen = false
+                }
+            }
+        )
+    }
+
+    selectedEvent?.let { ev ->
+        AlertDialog(
+            onDismissRequest = { selectedEvent = null },
+            title = { Text(ev.title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    InfoRow("日期", ev.date)
+                    InfoRow("时间", "${ev.startTime}-${ev.endTime}")
+                    if (ev.location.isNotBlank()) InfoRow("地点", ev.location)
+                    if (ev.note.isNotBlank()) InfoRow("备注", ev.note)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    editingEvent = ev
+                    eventEditorOpen = true
+                    selectedEvent = null
+                }) { Text("编辑") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        vm.deleteEvent(ev.id)
+                        selectedEvent = null
+                    }) { Text("删除") }
+                    TextButton(onClick = { selectedEvent = null }) { Text("关闭") }
+                }
+            }
+        )
+    }
+
     selected?.let { occ ->
         AlertDialog(
             onDismissRequest = { selected = null },
@@ -411,7 +489,101 @@ fun CalendarScreen(vm: MainViewModel) {
     }
 }
 
+/** 未同步学期时仍可查看与管理自定义日程。 */
+@Composable
+private fun NoSemesterCalendar(vm: MainViewModel) {
+    val user by vm.user.collectAsStateWithLifecycle()
+    val today = LocalDate.now()
+    var eventEditorOpen by remember { mutableStateOf(false) }
+    var editingEvent by remember { mutableStateOf<ScheduleEvent?>(null) }
+    var selectedEvent by remember { mutableStateOf<ScheduleEvent?>(null) }
+    val events = remember(user.events) { user.events.sortedWith(compareBy({ it.date }, { it.startTime })) }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)
+    ) {
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("日历", style = MaterialTheme.typography.headlineSmall)
+                Text("登录后同步课表，也可先添加日程", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            IconButton(onClick = { editingEvent = null; eventEditorOpen = true }) { Icon(Icons.Default.Event, contentDescription = "添加日程") }
+        }
+        Spacer(Modifier.height(10.dp))
+        SectionCard(title = "我的日程") {
+            if (events.isEmpty()) {
+                Text("暂无日程，点击右上角添加", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    events.forEach { ev ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { selectedEvent = ev },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Tag(ev.date, MaterialTheme.colorScheme.secondary)
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(ev.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                val sub = listOfNotNull(
+                                    "${ev.startTime}-${ev.endTime}",
+                                    ev.location.takeIf { it.isNotBlank() },
+                                    ev.note.takeIf { it.isNotBlank() }
+                                ).joinToString(" · ")
+                                Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+
+    if (eventEditorOpen) {
+        EventEditorDialog(
+            initial = editingEvent,
+            defaultDate = today,
+            onDismiss = { eventEditorOpen = false },
+            onSave = { title, date, start, end, location, note ->
+                vm.saveEvent(editingEvent, title, date, start, end, location, note)
+                eventEditorOpen = false
+            },
+            onDelete = editingEvent?.let { ev ->
+                {
+                    vm.deleteEvent(ev.id)
+                    eventEditorOpen = false
+                }
+            }
+        )
+    }
+    selectedEvent?.let { ev ->
+        AlertDialog(
+            onDismissRequest = { selectedEvent = null },
+            title = { Text(ev.title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    InfoRow("日期", ev.date)
+                    InfoRow("时间", "${ev.startTime}-${ev.endTime}")
+                    if (ev.location.isNotBlank()) InfoRow("地点", ev.location)
+                    if (ev.note.isNotBlank()) InfoRow("备注", ev.note)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { editingEvent = ev; eventEditorOpen = true; selectedEvent = null }) { Text("编辑") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { vm.deleteEvent(ev.id); selectedEvent = null }) { Text("删除") }
+                    TextButton(onClick = { selectedEvent = null }) { Text("关闭") }
+                }
+            }
+        )
+    }
+}
+
 private val ExamColor = Color(0xFFD84315)
+private val EventColor = Color(0xFF00796B)
 
 private data class CalEvent(
     val key: String,
@@ -423,7 +595,8 @@ private data class CalEvent(
     val color: Color,
     val occ: CourseOccurrence?,
     val cancelled: Boolean = false,
-    val note: String = ""
+    val note: String = "",
+    val event: ScheduleEvent? = null
 )
 
 private fun formatMinuteOfDay(minute: Int): String {
@@ -675,6 +848,105 @@ private fun CourseEditorDialog(
                     onSave(base.copy(name = name.trim(), teacher = teacher.trim(), note = note.trim(), meetings = list))
                 },
                 enabled = name.isNotBlank() && meetings.isNotEmpty()
+            ) { Text(if (initial == null) "添加" else "保存") }
+        },
+        dismissButton = {
+            Row {
+                if (onDelete != null) {
+                    TextButton(onClick = onDelete) { Text("删除") }
+                }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+        }
+    )
+}
+
+/** 日程编辑器：标题、日期、起止时间、地点、备注。 */
+@Composable
+private fun EventEditorDialog(
+    initial: ScheduleEvent?,
+    defaultDate: LocalDate,
+    onDismiss: () -> Unit,
+    onSave: (title: String, date: String, start: String, end: String, location: String, note: String) -> Unit,
+    onDelete: (() -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val key = initial?.id ?: "new-${defaultDate}"
+    var title by remember(key) { mutableStateOf(initial?.title ?: "") }
+    var date by remember(key) { mutableStateOf(initial?.date ?: defaultDate.toString()) }
+    var start by remember(key) { mutableStateOf(initial?.startTime ?: "08:00") }
+    var end by remember(key) { mutableStateOf(initial?.endTime ?: "09:00") }
+    var location by remember(key) { mutableStateOf(initial?.location ?: "") }
+    var note by remember(key) { mutableStateOf(initial?.note ?: "") }
+    val parsedDate = runCatching { LocalDate.parse(date.trim()) }.getOrNull()
+    val parsedStart = runCatching { LocalTime.parse(start.trim()) }.getOrNull()
+    val parsedEnd = runCatching { LocalTime.parse(end.trim()) }.getOrNull()
+    val valid = title.isNotBlank() && parsedDate != null && parsedStart != null && parsedEnd != null && parsedEnd.isAfter(parsedStart)
+
+    fun pickDate() {
+        val base = parsedDate ?: LocalDate.now()
+        DatePickerDialog(
+            context,
+            { _, y, m, d -> date = LocalDate.of(y, m + 1, d).toString() },
+            base.year, base.monthValue - 1, base.dayOfMonth
+        ).show()
+    }
+
+    fun pickTime(current: String, onPicked: (LocalTime) -> Unit) {
+        val base = runCatching { LocalTime.parse(current.trim()) }.getOrNull() ?: LocalTime.of(8, 0)
+        TimePickerDialog(
+            context,
+            { _, h, minute -> onPicked(LocalTime.of(h, minute)) },
+            base.hour, base.minute, true
+        ).show()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "添加日程" else "编辑日程") },
+        text = {
+            Column(
+                Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(title, { if (it.length <= 40) title = it }, label = { Text("日程名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedButton(onClick = { pickDate() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("日期：$date")
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            pickTime(start) { t ->
+                                start = "%02d:%02d".format(t.hour, t.minute)
+                                val curEnd = runCatching { LocalTime.parse(end.trim()) }.getOrNull()
+                                if (curEnd == null || !curEnd.isAfter(t)) {
+                                    val nextEnd = t.plusMinutes(45)
+                                    end = "%02d:%02d".format(nextEnd.hour, nextEnd.minute)
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("开始 $start") }
+                    OutlinedButton(
+                        onClick = { pickTime(end) { t -> end = "%02d:%02d".format(t.hour, t.minute) } },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("结束 $end") }
+                }
+                OutlinedTextField(location, { location = it }, label = { Text("地点") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(note, { note = it }, label = { Text("备注") }, modifier = Modifier.fillMaxWidth())
+                if (!valid) {
+                    Text(
+                        "请填写名称，且结束时间需晚于开始时间",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(title.trim(), date.trim(), start.trim(), end.trim(), location.trim(), note.trim()) },
+                enabled = valid
             ) { Text(if (initial == null) "添加" else "保存") }
         },
         dismissButton = {

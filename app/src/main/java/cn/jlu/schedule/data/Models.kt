@@ -60,6 +60,19 @@ data class Exam(
     val note: String = ""
 )
 
+/** 用户自定义日程：按指定日期和起止时间显示在周历上（类似考试块）。 */
+@Serializable
+data class ScheduleEvent(
+    val id: String,
+    val semesterId: String = "",
+    val title: String,
+    val date: String,      // yyyy-MM-dd
+    val startTime: String, // HH:mm
+    val endTime: String,   // HH:mm
+    val location: String = "",
+    val note: String = ""
+)
+
 @Serializable
 data class GradeRecord(
     val id: String,
@@ -221,12 +234,12 @@ data class SettingsData(
 @Serializable
 data class UserData(
     val account: Account? = null,
-    val isDemo: Boolean = true,
     val semesters: List<Semester> = emptyList(),
     val currentSemesterId: String = "",
     val courses: List<CourseSection> = emptyList(),
     val hiddenCourseIds: List<String> = emptyList(), // 用户删除/改写过的教务同步课程 id，同步时不再加回
     val exams: List<Exam> = emptyList(),
+    val events: List<ScheduleEvent> = emptyList(), // 用户自定义日程
     val grades: List<GradeRecord> = emptyList(),
     val textbooks: List<Textbook> = emptyList(),
     val textbookEvalTasks: List<TextbookEvalTask> = emptyList(),

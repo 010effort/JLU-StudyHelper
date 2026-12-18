@@ -23,6 +23,7 @@ import cn.jlu.schedule.data.Meeting
 import cn.jlu.schedule.data.Notice
 import cn.jlu.schedule.data.NoticeRepository
 import cn.jlu.schedule.data.NoticeSubscription
+import cn.jlu.schedule.data.ScheduleEvent
 import cn.jlu.schedule.data.SettingsData
 import cn.jlu.schedule.data.UserData
 import cn.jlu.schedule.domain.GpaScheme
@@ -221,7 +222,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             repo.updateUser { u ->
                 u.copy(
                     account = Account(loginName, loginName, realName, studentNo, ""),
-                    isDemo = false,
                     studentId = studentNo.ifBlank { u.studentId }
                 )
             }
@@ -248,7 +248,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             repo.updateUser { u ->
                 u.copy(
                     account = Account(loginName, loginName, realName, studentNo, ""),
-                    isDemo = false,
                     studentId = studentNo.ifBlank { u.studentId }
                 )
             }
@@ -552,32 +551,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             var rooms: List<ClassroomRoom> = emptyList()
-            var note = ""
-            if (!user.value.isDemo) {
+            var error = ""
+            if (user.value.account == null) {
+                error = "请先登录教务"
+            } else {
                 try {
                     val start = q.periods.minOrNull()
                     val end = q.periods.maxOrNull()
                     val fetched = jw.fetchClassrooms(q.date, start, end)
-                    if (fetched.isNotEmpty()) {
-                        rooms = filtering(fetched)
-                        note = "来源：教务空教室接口（${fetched.size} 条原始记录）"
-                    } else note = "教务接口未返回空闲教室，已展示示例数据"
+                    rooms = filtering(fetched)
+                    if (rooms.isEmpty()) error = "没有符合条件的空闲教室"
                 } catch (e: SessionExpiredException) {
                     _sessionExpired.value = true
-                    note = "登录已过期，已展示示例数据"
+                    error = "登录已过期，请重新登录"
                 } catch (e: Exception) {
-                    note = "空教室接口暂不可用（${e.message ?: "未知"}），已展示示例数据"
+                    error = "查询失败：${e.message ?: "未知错误"}"
                 }
             }
-            if (rooms.isEmpty() && note.isBlank()) rooms = filtering(cn.jlu.schedule.data.DemoData.demoRooms())
-            if (rooms.isEmpty() && note.isNotBlank()) rooms = filtering(cn.jlu.schedule.data.DemoData.demoRooms())
             repo.updateUser { it.copy(classroomResults = rooms) }
             _classroomLoading.value = false
-            _message.value = when {
-                note.isNotBlank() && !note.contains("来源") -> note
-                rooms.isEmpty() -> "没有符合条件的空闲教室"
-                else -> note.ifBlank { "查询完成：${rooms.size} 间（示例数据；登录后走教务接口）" }
-            }
+            _message.value = error.ifBlank { "查询完成" }
         }
     }
 
@@ -666,9 +659,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         val prev = oldByUrl[n.url]
                         if (prev != null) n.copy(isRead = prev.isRead, isPinned = prev.isPinned || n.isPinned, contentHtml = prev.contentHtml, attachments = prev.attachments.ifEmpty { n.attachments }) else n
                     }
-                    // 首次成功抓取后移除演示通知
-                    val keepPinnedDemo = old.filter { it.id.startsWith("demo-") && it.isPinned && mergedReal.none { r -> r.title == it.title } }
-                    val combined = (keepPinnedDemo + mergedReal).distinctBy { it.url }.sortedWith(compareByDescending<Notice> { it.isPinned }.thenByDescending { it.publishedAt })
+                    val combined = mergedReal.distinctBy { it.url }.sortedWith(compareByDescending<Notice> { it.isPinned }.thenByDescending { it.publishedAt })
                     u.copy(notices = combined, noticeFetchedAt = System.currentTimeMillis())
                 }
                 _message.value = "通知已更新"
@@ -690,7 +681,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (!notice.isRead) {
             repo.updateUser { u -> u.copy(notices = u.notices.map { if (it.id == notice.id) it.copy(isRead = true) else it }) }
         }
-        if (notice.contentHtml.isBlank() && !notice.id.startsWith("demo-")) {
+        if (notice.contentHtml.isBlank()) {
             viewModelScope.launch {
                 val detail = noticeRepo.fetchDetail(notice.url)
                 if (detail != null) {
@@ -730,12 +721,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun saveCredentialsPrefs(account: String, password: String, remember: Boolean) =
         repo.saveCredentials(account, password, remember)
 
-    fun updateSettings(transform: (SettingsData) -> SettingsData) = repo.updateSettings(transform)
-
-    fun resetDemoData() {
-        repo.resetDemo()
-        _message.value = "已恢复演示数据"
+    fun saveEvent(
+        existing: ScheduleEvent?,
+        title: String,
+        date: String,
+        startTime: String,
+        endTime: String,
+        location: String,
+        note: String
+    ) {
+        val t = title.trim()
+        if (t.isEmpty()) return
+        repo.updateUser { u ->
+            val ev = ScheduleEvent(
+                id = existing?.id ?: "evt-${UUID.randomUUID()}",
+                semesterId = existing?.semesterId.orEmpty().ifBlank { u.currentSemesterId },
+                title = t,
+                date = date,
+                startTime = startTime,
+                endTime = endTime,
+                location = location.trim(),
+                note = note.trim()
+            )
+            val next = if (existing == null) u.events + ev else u.events.map { if (it.id == ev.id) ev else it }
+            u.copy(events = next)
+        }
+        _message.value = if (existing == null) "已添加日程" else "已保存日程"
     }
+
+    fun deleteEvent(id: String) {
+        repo.updateUser { u -> u.copy(events = u.events.filterNot { it.id == id }) }
+        _message.value = "已删除日程"
+    }
+
+    fun updateSettings(transform: (SettingsData) -> SettingsData) = repo.updateSettings(transform)
 
     fun exportBackup(): String = repo.exportBackup()
 
