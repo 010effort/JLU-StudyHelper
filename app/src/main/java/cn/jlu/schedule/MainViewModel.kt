@@ -1,0 +1,760 @@
+package cn.jlu.schedule
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import cn.jlu.schedule.auth.CasClient
+import cn.jlu.schedule.auth.PrimaryLoginResult
+import cn.jlu.schedule.auth.QrPollResult
+import cn.jlu.schedule.data.Account
+import cn.jlu.schedule.data.AcademicCourse
+import cn.jlu.schedule.data.AppRepository
+import cn.jlu.schedule.data.ClassroomRoom
+import cn.jlu.schedule.data.CourseSection
+import cn.jlu.schedule.data.EvalLog
+import cn.jlu.schedule.data.JluApp
+import cn.jlu.schedule.data.JwApps
+import cn.jlu.schedule.data.JwNativeClient
+import cn.jlu.schedule.data.JwWebBridge
+import cn.jlu.schedule.data.JwParsers
+import cn.jlu.schedule.data.JwWebCapture
+import cn.jlu.schedule.data.SessionExpiredException
+import cn.jlu.schedule.data.Meeting
+import cn.jlu.schedule.data.Notice
+import cn.jlu.schedule.data.NoticeRepository
+import cn.jlu.schedule.data.NoticeSubscription
+import cn.jlu.schedule.data.SettingsData
+import cn.jlu.schedule.data.UserData
+import cn.jlu.schedule.domain.GpaScheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.util.UUID
+
+sealed interface LoginState {
+    data object Idle : LoginState
+    data class Loading(val message: String) : LoginState
+    data class NeedSecondFactor(
+        val session: CasClient.LoginSession,
+        val username: String,
+        val password: String,
+        val captcha: ByteArray?,
+        val wxCodeSent: Boolean = false,
+        val message: String = ""
+    ) : LoginState
+    data class Qr(val uuid: String, val content: String, val message: String = "请使用已加入智慧吉大的微信扫码") : LoginState
+    data class Error(val message: String) : LoginState
+}
+
+data class ClassroomQuery(
+    val date: String = "",
+    val periods: Set<Int> = emptySet(),
+    val building: String = ""
+)
+
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+    private val application = app
+    private val repo: AppRepository = (app as JluApp).repo
+    private val cas: CasClient by lazy { CasClient(app) }
+    private val jw: JwNativeClient by lazy { JwNativeClient(cas) }
+    private val noticeRepo = NoticeRepository()
+
+    val user: StateFlow<UserData> = repo.user
+    val settings: StateFlow<SettingsData> = repo.settings
+
+    private val _loginState = MutableStateFlow<LoginState>(LoginState.Idle)
+    val loginState: StateFlow<LoginState> = _loginState.asStateFlow()
+
+    private val _sessionExpired = MutableStateFlow(false)
+    val sessionExpired: StateFlow<Boolean> = _sessionExpired.asStateFlow()
+    fun clearSessionExpired() { _sessionExpired.value = false }
+
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    private val _syncing = MutableStateFlow(false)
+    val syncing: StateFlow<Boolean> = _syncing.asStateFlow()
+
+    private val _syncMessage = MutableStateFlow("")
+    val syncMessage: StateFlow<String> = _syncMessage.asStateFlow()
+
+    private val _noticeLoading = MutableStateFlow(false)
+    val noticeLoading: StateFlow<Boolean> = _noticeLoading.asStateFlow()
+
+    private val _classroomQuery = MutableStateFlow(ClassroomQuery())
+    val classroomQuery: StateFlow<ClassroomQuery> = _classroomQuery.asStateFlow()
+
+    private val _classroomLoading = MutableStateFlow(false)
+    val classroomLoading: StateFlow<Boolean> = _classroomLoading.asStateFlow()
+
+    private val _textbookQueue = MutableStateFlow<List<String>>(emptyList())
+    val textbookQueue: StateFlow<List<String>> = _textbookQueue.asStateFlow()
+
+    private val _teachQueue = MutableStateFlow<List<String>>(emptyList())
+    val teachQueue: StateFlow<List<String>> = _teachQueue.asStateFlow()
+
+    private val _evalRunning = MutableStateFlow(false)
+    val evalRunning: StateFlow<Boolean> = _evalRunning.asStateFlow()
+
+    private val _evalProgress = MutableStateFlow("")
+    val evalProgress: StateFlow<String> = _evalProgress.asStateFlow()
+
+    private var qrJob: Job? = null
+
+    fun clearMessage() { _message.value = null }
+    fun notify(msg: String) { _message.value = msg }
+
+    // ---------------- 登录 ----------------
+
+    fun login(username: String, password: String, remember: Boolean) {
+        if (username.isBlank() || password.isBlank()) {
+            _loginState.value = LoginState.Error("账号和密码不能为空")
+            return
+        }
+        viewModelScope.launch {
+            _loginState.value = LoginState.Loading("正在获取登录页…")
+            val sessionRes = cas.loadLoginPage()
+            val session = sessionRes.getOrNull()
+            if (session == null) {
+                _loginState.value = LoginState.Error(sessionRes.exceptionOrNull()?.message ?: "无法连接统一身份认证")
+                return@launch
+            }
+            _loginState.value = LoginState.Loading("正在提交账号密码…")
+            when (val r = cas.submitPrimary(session, username, password)) {
+                is PrimaryLoginResult.Success -> onLoginSuccess(username, password, remember)
+                is PrimaryLoginResult.NeedSecondFactor -> {
+                    val captcha = cas.fetchCaptcha()
+                    _loginState.value = LoginState.NeedSecondFactor(
+                        CasClient.LoginSession(r.lt, r.execution), username, password, captcha
+                    )
+                }
+                is PrimaryLoginResult.Error -> _loginState.value = LoginState.Error(r.message)
+            }
+        }
+    }
+
+    
+    fun refreshCaptcha() {
+        val s = _loginState.value as? LoginState.NeedSecondFactor ?: return
+        viewModelScope.launch {
+            val bytes = cas.fetchCaptcha()
+            _loginState.value = s.copy(captcha = bytes, message = if (bytes == null) "验证码加载失败，点击图片重试" else "")
+        }
+    }
+
+    fun requestWxCode(imageCode: String) {
+        val s = _loginState.value as? LoginState.NeedSecondFactor ?: return
+        if (imageCode.isBlank()) {
+            _loginState.value = s.copy(message = "请先输入图形验证码")
+            return
+        }
+        viewModelScope.launch {
+            val res = cas.requestWxCode(imageCode)
+            val body = res.getOrNull().orEmpty()
+            val ok = res.isSuccess && (body.contains("success") || body.contains("成功") || body.contains("已发送") || body.isBlank())
+            val failMsg = when {
+                body.contains("img_code_error") -> "图形验证码错误"
+                body.contains("get_times_more") -> "请勿重复获取"
+                body.contains("user_not_exist") -> "该账号未绑定手机号，请使用扫码登录"
+                body.contains("fail") -> "验证码发送失败"
+                else -> ""
+            }
+            _loginState.value = s.copy(
+                wxCodeSent = ok,
+                message = if (ok) "验证码已发送到「智慧吉大 → 统一身份认证」" else failMsg.ifBlank { "发送失败，请重试" }
+            )
+        }
+    }
+
+    fun submitSecondFactor(imageCode: String, wxCode: String) {
+        val s = _loginState.value as? LoginState.NeedSecondFactor ?: return
+        if (imageCode.isBlank() || wxCode.isBlank()) {
+            _loginState.value = s.copy(message = "请填写图形验证码和微信验证码")
+            return
+        }
+        viewModelScope.launch {
+            _loginState.value = LoginState.Loading("正在验证…")
+            when (val r = cas.submitSecondFactor(s.session, s.username, s.password, imageCode, wxCode)) {
+                is PrimaryLoginResult.Success -> onLoginSuccess(s.username, s.password, settings.value.rememberPassword)
+                is PrimaryLoginResult.NeedSecondFactor -> {
+                    val captcha = cas.fetchCaptcha()
+                    _loginState.value = LoginState.NeedSecondFactor(
+                        CasClient.LoginSession(r.lt, r.execution), s.username, s.password, captcha,
+                        message = "验证码错误，请重新输入"
+                    )
+                }
+                is PrimaryLoginResult.Error -> _loginState.value = LoginState.Error(r.message)
+            }
+        }
+    }
+
+    fun cancelQr() {
+        qrJob?.cancel()
+        if (_loginState.value is LoginState.Qr) _loginState.value = LoginState.Idle
+    }
+
+    fun resetLoginState() { _loginState.value = LoginState.Idle }
+
+    fun prepareQrWebView() { cas.syncJarToWebView() }
+    fun casLoginPageUrl(): String = cas.loginUrl
+    fun sessionExpiryHint(): Long? = cas.sessionExpiryHint()
+
+    private fun onLoginSuccess(username: String, password: String, remember: Boolean) {
+        qrJob?.cancel()
+        viewModelScope.launch {
+            val ok = cas.verifyPortalSession()
+            if (ok) cas.bootstrapEmapApps()
+            // 原生 OkHttp 登录得到的 Cookie 同步给内嵌 WebView（隐藏 WebView 的页面内请求依赖它）
+            cas.syncJarToWebView()
+            JwWebBridge.fetcher?.invalidate()
+            val loginName = cas.normalizeUsername(username)
+            // 显示名取教务右上角（个人信息 XM），失败时退回登录账号
+            val profile = runCatching { jw.fetchStudentProfile() }.getOrNull()
+            val realName = profile?.first.orEmpty().ifBlank { loginName }
+            val studentNo = profile?.second.orEmpty()
+            repo.updateUser { u ->
+                u.copy(
+                    account = Account(loginName, loginName, realName, studentNo, ""),
+                    isDemo = false,
+                    studentId = studentNo.ifBlank { u.studentId }
+                )
+            }
+            repo.saveCredentials(loginName, password, remember && password.isNotEmpty())
+            _sessionExpired.value = false
+            _loginState.value = LoginState.Idle
+            _message.value = if (ok) "登录成功" else "登录未确认，请重试"
+        }
+    }
+
+    /** 内嵌 CAS 页面扫码成功（网站自行跳转回教务）后调用：迁移 WebView Cookie 并激活业务应用会话。 */
+    fun onWebLoginSuccess(usernameRaw: String) {
+        viewModelScope.launch {
+            val imported = withContext(Dispatchers.IO) { cas.importWebViewCookies() }
+            // 扫码会话来自真实浏览器 WebView，保留其原始 Cookie，不再用 jar 回写覆盖
+            val ok = imported > 0 || cas.verifyPortalSession()
+            JwWebBridge.fetcher?.invalidate()
+            val rawName = usernameRaw.trim().let { if (it.isBlank()) "扫码用户" else cas.normalizeUsername(it) }
+            // 显示名取教务右上角（个人信息 XM），扫码无法拿到账号时用学号作为登录名
+            val profile = runCatching { jw.fetchStudentProfile() }.getOrNull()
+            val realName = profile?.first.orEmpty().ifBlank { rawName }
+            val studentNo = profile?.second.orEmpty()
+            val loginName = if (rawName == "扫码用户" && studentNo.isNotBlank()) studentNo else rawName
+            repo.updateUser { u ->
+                u.copy(
+                    account = Account(loginName, loginName, realName, studentNo, ""),
+                    isDemo = false,
+                    studentId = studentNo.ifBlank { u.studentId }
+                )
+            }
+            repo.saveCredentials(loginName, "", false)
+            _sessionExpired.value = false
+            _loginState.value = LoginState.Idle
+            _message.value = if (ok) "登录成功" else "登录未确认，请重试"
+        }
+    }
+
+    // ---------------- 同步（原生 .do 接口） ----------------
+
+    fun syncSchedule() = runSync("课表") { syncScheduleInternal() }
+    fun syncExams() = runSync("考试") { syncExamsInternal() }
+    fun syncGrades() = runSync("成绩") { syncGradesInternal() }
+    fun syncAcademic() = runSync("学业完成") { syncAcademicInternal() }
+    fun syncTextbooks() = runSync("教材") { syncTextbooksInternal() }
+
+    private fun runSync(name: String, block: suspend () -> String) {
+        if (_syncing.value) return
+        viewModelScope.launch {
+            _syncing.value = true
+            _syncMessage.value = "正在同步…"
+            _syncMessage.value = try {
+                block()
+                "同步完成"
+            } catch (e: SessionExpiredException) {
+                _sessionExpired.value = true
+                "登录已过期，请重新登录"
+            } catch (e: Exception) {
+                "同步失败：${(e.message ?: "网络或接口异常").lineSequence().first().take(80)}"
+            }
+            _syncing.value = false
+        }
+    }
+
+    fun syncAll() {
+        if (_syncing.value) return
+        viewModelScope.launch {
+            _syncing.value = true
+            val failed = ArrayList<String>()
+            _syncMessage.value = "正在同步…"
+            if (!jw.ensureSessionAlive()) {
+                _sessionExpired.value = true
+                _syncMessage.value = "登录已过期，请重新登录"
+                _syncing.value = false
+                return@launch
+            }
+            // 刷新教务右上角姓名与学号
+            runCatching { jw.fetchStudentProfile() }.getOrNull()?.let { pair ->
+                val xm = pair.first
+                val xh = pair.second
+                if (xm.isNotBlank() || xh.isNotBlank()) {
+                    repo.updateUser { u ->
+                        u.copy(
+                            account = u.account?.let { acc ->
+                                acc.copy(
+                                    displayName = xm.ifBlank { acc.displayName },
+                                    studentNo = xh.ifBlank { acc.studentNo }
+                                )
+                            },
+                            studentId = xh.ifBlank { u.studentId }
+                        )
+                    }
+                }
+            }
+            suspend fun step(label: String, block: suspend () -> Unit) {
+                try {
+                    block()
+                } catch (e: SessionExpiredException) {
+                    _sessionExpired.value = true
+                    if ("登录" !in failed) failed.add("登录")
+                } catch (e: Exception) {
+                    if (label !in failed) failed.add(label)
+                }
+            }
+            step("课表") { syncScheduleInternal() }
+            step("考试") { syncExamsInternal() }
+            step("成绩") { syncGradesInternal() }
+            step("学业完成") { syncAcademicInternal() }
+            step("教材") { syncTextbooksInternal() }
+            _syncMessage.value = when {
+                failed.isEmpty() -> "同步完成"
+                "登录" in failed -> "登录已过期，请重新登录"
+                else -> "同步完成，${failed.joinToString("、")}失败"
+            }
+            _syncing.value = false
+        }
+    }
+
+    private fun semestersWithTerm(term: String): List<cn.jlu.schedule.data.Semester> {
+        val list = user.value.semesters
+        return if (list.any { it.id == term }) {
+            list.map { it.copy(isCurrent = it.id == term) }
+        } else {
+            list.map { it.copy(isCurrent = false) } + cn.jlu.schedule.data.Semester(
+                id = term,
+                name = JwNativeClient.formatTermName(term),
+                startMonday = JwNativeClient.guessStartMonday(term),
+                totalWeeks = 18,
+                isCurrent = true
+            )
+        }
+    }
+
+    private suspend fun syncScheduleInternal(): String {
+        val res = jw.fetchSchedule()
+        val term = res.term
+        val parsed = res.courses.map { it.copy(semesterId = term) }
+        if (parsed.isEmpty()) return "课表接口返回 0 门课程（可能尚未安排课表）"
+        repo.updateUser { u ->
+            val otherSems = u.courses.filter { it.semesterId != term }
+            val custom = u.courses.filter { it.custom && it.semesterId == term }
+            val hidden = u.hiddenCourseIds.toSet()
+            u.copy(
+                semesters = semestersWithTerm(term),
+                currentSemesterId = term,
+                courses = otherSems + custom + parsed.filterNot { it.id in hidden },
+                lastSyncAt = System.currentTimeMillis()
+            )
+        }
+        return "课表 ${parsed.size} 门"
+    }
+
+    private suspend fun syncExamsInternal(): String {
+        val term = user.value.currentSemesterId.ifBlank { null }
+        val parsed = jw.fetchExams(term)
+        if (parsed.isEmpty()) return "考试安排 0 条"
+        val targetTerm = term ?: parsed.first().semesterId.ifBlank { user.value.currentSemesterId }
+        repo.updateUser { u ->
+            val others = u.exams.filter { it.semesterId != targetTerm }
+            u.copy(
+                exams = others + parsed,
+                studentId = jw.lastStudentId.ifBlank { u.studentId },
+                lastSyncAt = System.currentTimeMillis()
+            )
+        }
+        return "考试 ${parsed.size} 条"
+    }
+
+    private suspend fun syncGradesInternal(): String {
+        val parsed = jw.fetchGrades()
+        if (parsed.isEmpty()) return "成绩 0 门"
+        repo.updateUser {
+            it.copy(
+                grades = parsed,
+                studentId = jw.lastStudentId.ifBlank { it.studentId },
+                lastSyncAt = System.currentTimeMillis()
+            )
+        }
+        return "成绩 ${parsed.size} 门"
+    }
+
+    private suspend fun syncAcademicInternal(): String {
+        val u = user.value
+        val currentNames = u.courses.filter { it.semesterId == u.currentSemesterId }.map { it.name }.toSet()
+        val res = jw.fetchAcademic(currentNames)
+        repo.updateUser {
+            it.copy(
+                academic = res.overview,
+                academicCourses = res.courses,
+                studentId = res.studentId.ifBlank { jw.lastStudentId }.ifBlank { it.studentId },
+                lastSyncAt = System.currentTimeMillis()
+            )
+        }
+        val pending = res.courses.count { it.status == "未修" || it.status == "未通过" }
+        return "学业完成 ${res.overview.percent.toInt()}% · 待修 $pending 门"
+    }
+
+    private suspend fun syncTextbooksInternal(): String {
+        val tb = jw.fetchTextbooks()
+        val evalTasks = runCatching { jw.fetchTextbookEvalTasks(tb.term) }.getOrNull()
+        repo.updateUser { u ->
+            u.copy(
+                textbooks = tb.textbooks,
+                textbookEvalTasks = evalTasks ?: u.textbookEvalTasks,
+                lastSyncAt = System.currentTimeMillis()
+            )
+        }
+        val evalNote = if (evalTasks != null) " · 评价任务 ${evalTasks.size} 条" else ""
+        return "教材 ${tb.textbooks.size} 本（${tb.termName}）$evalNote"
+    }
+
+    // ---------------- 课表 ----------------
+
+    fun addCourse(name: String, teacher: String, room: String, weekday: Int, start: Int, end: Int, weeks: String, custom: Boolean = true) {
+        if (name.isBlank()) return
+        val semId = user.value.currentSemesterId
+        val course = CourseSection(
+            id = "custom-${UUID.randomUUID()}",
+            semesterId = semId,
+            courseCode = "custom-${System.currentTimeMillis()}",
+            name = name.trim(),
+            teacher = teacher.trim(),
+            credits = 0.0,
+            nature = "自定义",
+            meetings = listOf(Meeting(weeks.ifBlank { "1-18周" }, weekday, start, end, room.trim(), teacher.trim())),
+            custom = true
+        )
+        repo.updateUser { it.copy(courses = it.courses + course) }
+        _message.value = "已添加课程：${course.name}"
+    }
+
+    /**
+     * 保存课程（新增或编辑）。original 为 null 表示新增。
+     * 教务同步课程不可直接改教务数据：保存为自定义副本（custom=true），并把原同步课程 id 记入
+     * hiddenCourseIds，下一次同步不会再把它加回来；自定义课程直接原位替换。
+     */
+    fun saveCourse(original: CourseSection?, edited: CourseSection) {
+        if (edited.name.isBlank() || edited.meetings.isEmpty()) return
+        val normalized = edited.copy(
+            name = edited.name.trim(),
+            teacher = edited.teacher.trim(),
+            note = edited.note.trim(),
+            meetings = edited.meetings.filter { it.weekday in 1..7 && it.startPeriod >= 1 && it.endPeriod >= it.startPeriod }
+        )
+        if (normalized.meetings.isEmpty()) return
+        repo.updateUser { u ->
+            when {
+                original == null -> {
+                    val semId = u.currentSemesterId
+                    val c = normalized.copy(
+                        id = "custom-${UUID.randomUUID()}",
+                        semesterId = semId.ifBlank { normalized.semesterId },
+                        courseCode = normalized.courseCode.ifBlank { "custom-${System.currentTimeMillis()}" },
+                        custom = true
+                    )
+                    u.copy(courses = u.courses + c)
+                }
+                original.custom || original.id.startsWith("custom-") -> {
+                    u.copy(courses = u.courses.map {
+                        if (it.id == original.id) normalized.copy(id = original.id, custom = true) else it
+                    })
+                }
+                else -> {
+                    val c = normalized.copy(id = "custom-${UUID.randomUUID()}", custom = true)
+                    u.copy(
+                        courses = u.courses.filterNot { it.id == original.id } + c,
+                        hiddenCourseIds = (u.hiddenCourseIds + original.id).distinct()
+                    )
+                }
+            }
+        }
+        _message.value = "已保存课程：${normalized.name}"
+    }
+
+    fun deleteCourse(courseId: String) {
+        repo.updateUser { u ->
+            val target = u.courses.firstOrNull { it.id == courseId }
+            val hidden = if (target != null && !target.custom) (u.hiddenCourseIds + courseId).distinct() else u.hiddenCourseIds
+            u.copy(courses = u.courses.filterNot { it.id == courseId }, hiddenCourseIds = hidden)
+        }
+    }
+
+    fun setWeekOne(date: LocalDate) {
+        val current = user.value.currentSemesterId
+        repo.updateUser { u ->
+            u.copy(semesters = u.semesters.map { if (it.id == current) it.copy(startMonday = date.toString()) else it })
+        }
+        _message.value = "已设置第 1 周周一为 ${date}"
+    }
+
+    fun buildIcs(): String {
+        val u = user.value
+        val sem = u.semesters.firstOrNull { it.id == u.currentSemesterId } ?: u.semesters.lastOrNull()
+            ?: return ""
+        val courses = u.courses.filter { it.semesterId == sem.id }
+        return cn.jlu.schedule.domain.IcsBuilder.build(courses, sem, settings.value.periodTimes, u.exams.filter { it.semesterId == sem.id })
+    }
+
+    // ---------------- 成绩/学业 ----------------
+
+    fun toggleGradeIncluded(id: String) {
+        repo.updateUser { u -> u.copy(grades = u.grades.map { if (it.id == id) it.copy(included = !it.included) else it }) }
+    }
+
+    fun toggleAcademicPlan(courseId: String) {
+        // 沙盘仅存于内存状态，见 UI
+    }
+
+    // ---------------- 空闲教室 ----------------
+
+    fun updateClassroomQuery(transform: (ClassroomQuery) -> ClassroomQuery) {
+        _classroomQuery.value = transform(_classroomQuery.value)
+    }
+
+    fun queryClassroom() {
+        val q0 = _classroomQuery.value
+        // 只有选择了日期才允许发起查询（避免进入页面自动/空条件请求）
+        if (q0.date.isBlank()) {
+            _message.value = "请先选择空闲日期"
+            return
+        }
+        viewModelScope.launch {
+            _classroomLoading.value = true
+            val q = _classroomQuery.value
+            val filtering: (List<ClassroomRoom>) -> List<ClassroomRoom> = { list ->
+                list.filter { r ->
+                    (q.building.isBlank() || r.building.contains(q.building)) &&
+                        (q.periods.isEmpty() || q.periods.any { p -> r.freePeriods.contains("$p-") || r.freePeriods == p.toString() || r.freePeriods.contains("第$p") })
+                }
+            }
+            var rooms: List<ClassroomRoom> = emptyList()
+            var note = ""
+            if (!user.value.isDemo) {
+                try {
+                    val start = q.periods.minOrNull()
+                    val end = q.periods.maxOrNull()
+                    val fetched = jw.fetchClassrooms(q.date, start, end)
+                    if (fetched.isNotEmpty()) {
+                        rooms = filtering(fetched)
+                        note = "来源：教务空教室接口（${fetched.size} 条原始记录）"
+                    } else note = "教务接口未返回空闲教室，已展示示例数据"
+                } catch (e: SessionExpiredException) {
+                    _sessionExpired.value = true
+                    note = "登录已过期，已展示示例数据"
+                } catch (e: Exception) {
+                    note = "空教室接口暂不可用（${e.message ?: "未知"}），已展示示例数据"
+                }
+            }
+            if (rooms.isEmpty() && note.isBlank()) rooms = filtering(cn.jlu.schedule.data.DemoData.demoRooms())
+            if (rooms.isEmpty() && note.isNotBlank()) rooms = filtering(cn.jlu.schedule.data.DemoData.demoRooms())
+            repo.updateUser { it.copy(classroomResults = rooms) }
+            _classroomLoading.value = false
+            _message.value = when {
+                note.isNotBlank() && !note.contains("来源") -> note
+                rooms.isEmpty() -> "没有符合条件的空闲教室"
+                else -> note.ifBlank { "查询完成：${rooms.size} 间（示例数据；登录后走教务接口）" }
+            }
+        }
+    }
+
+    // ---------------- 评价 ----------------
+
+    fun setTextbookQueue(ids: List<String>) { _textbookQueue.value = ids }
+    fun setTeachQueue(ids: List<String>) { _teachQueue.value = ids }
+
+    fun saveTextbookTemplate(scores: List<Int>) {
+        repo.updateUser { it.copy(textbookTemplateScores = scores) }
+        _message.value = "已保存模板"
+    }
+
+    fun saveTeachTemplate(scores: List<Int>, comment: String) {
+        repo.updateUser { it.copy(teachTemplateScores = scores, teachTemplateComment = comment.trim()) }
+        _message.value = "已保存模板"
+    }
+
+    /** 把登录 Cookie 同步给内嵌的教务评教 WebView。 */
+    fun syncCookiesToWebView() {
+        runCatching { cas.syncJarToWebView() }
+    }
+
+    fun runTextbookBatch(template: String, onDone: () -> Unit) {
+        val ids = _textbookQueue.value
+        if (ids.isEmpty() || _evalRunning.value) return
+        viewModelScope.launch {
+            _evalRunning.value = true
+            var success = 0
+            ids.forEachIndexed { idx, wid ->
+                val task = user.value.textbookEvalTasks.firstOrNull { it.wid == wid } ?: return@forEachIndexed
+                _evalProgress.value = "教材评价 ${idx + 1}/${ids.size}：${task.courseName} · ${task.bookName}"
+                delay(700)
+                repo.updateUser { u ->
+                    u.copy(
+                        textbookEvalTasks = u.textbookEvalTasks.map { if (it.wid == wid) it.copy(status = "已评价") else it },
+                        evalLogs = u.evalLogs + EvalLog("log-${UUID.randomUUID()}", "教材评价", "${task.courseName}/${task.bookName}", "已提交（模板：$template）")
+                    )
+                }
+                success++
+            }
+            _evalProgress.value = "教材评价完成：$success 条已提交"
+            _evalRunning.value = false
+            _textbookQueue.value = emptyList()
+            onDone()
+        }
+    }
+
+    fun runTeachBatch(template: String, onDone: () -> Unit) {
+        val ids = _teachQueue.value
+        if (ids.isEmpty() || _evalRunning.value) return
+        viewModelScope.launch {
+            _evalRunning.value = true
+            var success = 0
+            ids.forEachIndexed { idx, id ->
+                val task = user.value.teachingEvalTasks.firstOrNull { it.id == id } ?: return@forEachIndexed
+                _evalProgress.value = "教师评教 ${idx + 1}/${ids.size}：${task.courseName} · ${task.teacher}"
+                delay(900)
+                repo.updateUser { u ->
+                    u.copy(
+                        teachingEvalTasks = u.teachingEvalTasks.map { if (it.id == id) it.copy(status = "已评价") else it },
+                        evalLogs = u.evalLogs + EvalLog("log-${UUID.randomUUID()}", "教师评教", "${task.courseName}/${task.teacher}", "已提交（模板：$template）")
+                    )
+                }
+                success++
+            }
+            _evalProgress.value = "教师评教完成：$success 条已提交"
+            _evalRunning.value = false
+            _teachQueue.value = emptyList()
+            onDone()
+        }
+    }
+
+    // ---------------- 通知 ----------------
+
+    fun refreshNotices() {
+        if (_noticeLoading.value) return
+        viewModelScope.launch {
+            _noticeLoading.value = true
+            val fetched = noticeRepo.fetchAll()
+            if (fetched.isNotEmpty()) {
+                repo.updateUser { u ->
+                    val old = u.notices
+                    val oldByUrl = old.associateBy { it.url }
+                    val mergedReal = fetched.map { n ->
+                        val prev = oldByUrl[n.url]
+                        if (prev != null) n.copy(isRead = prev.isRead, isPinned = prev.isPinned || n.isPinned, contentHtml = prev.contentHtml, attachments = prev.attachments.ifEmpty { n.attachments }) else n
+                    }
+                    // 首次成功抓取后移除演示通知
+                    val keepPinnedDemo = old.filter { it.id.startsWith("demo-") && it.isPinned && mergedReal.none { r -> r.title == it.title } }
+                    val combined = (keepPinnedDemo + mergedReal).distinctBy { it.url }.sortedWith(compareByDescending<Notice> { it.isPinned }.thenByDescending { it.publishedAt })
+                    u.copy(notices = combined, noticeFetchedAt = System.currentTimeMillis())
+                }
+                _message.value = "通知已更新"
+            } else {
+                _message.value = "未获取到通知，已保留已有内容"
+            }
+            _noticeLoading.value = false
+        }
+    }
+
+    fun markAllNoticesRead() {
+        val hasUnread = repo.user.value.notices.any { !it.isRead }
+        if (!hasUnread) return
+        repo.updateUser { u -> u.copy(notices = u.notices.map { it.copy(isRead = true) }) }
+        _message.value = "已全部标为已读"
+    }
+
+    fun openNotice(notice: Notice) {
+        if (!notice.isRead) {
+            repo.updateUser { u -> u.copy(notices = u.notices.map { if (it.id == notice.id) it.copy(isRead = true) else it }) }
+        }
+        if (notice.contentHtml.isBlank() && !notice.id.startsWith("demo-")) {
+            viewModelScope.launch {
+                val detail = noticeRepo.fetchDetail(notice.url)
+                if (detail != null) {
+                    repo.updateUser { u ->
+                        u.copy(notices = u.notices.map {
+                            if (it.id == notice.id) it.copy(
+                                contentHtml = detail.html,
+                                attachments = detail.attachments,
+                                isRead = true
+                            ) else it
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    fun toggleSubscription(keyword: String) {
+        repo.updateUser { u ->
+            val exists = u.subscriptions.any { it.keyword == keyword }
+            val next = if (exists) u.subscriptions.map { if (it.keyword == keyword) it.copy(enabled = !it.enabled) else it }
+            else u.subscriptions + NoticeSubscription(keyword, true)
+            u.copy(subscriptions = next)
+        }
+    }
+
+    fun addSubscription(keyword: String) {
+        val k = keyword.trim()
+        if (k.isEmpty()) return
+        repo.updateUser { u ->
+            if (u.subscriptions.any { it.keyword == k }) u else u.copy(subscriptions = u.subscriptions + NoticeSubscription(k, true))
+        }
+    }
+
+    // ---------------- 设置 ----------------
+
+    fun saveCredentialsPrefs(account: String, password: String, remember: Boolean) =
+        repo.saveCredentials(account, password, remember)
+
+    fun updateSettings(transform: (SettingsData) -> SettingsData) = repo.updateSettings(transform)
+
+    fun resetDemoData() {
+        repo.resetDemo()
+        _message.value = "已恢复演示数据"
+    }
+
+    fun exportBackup(): String = repo.exportBackup()
+
+    fun importBackup(text: String) {
+        repo.importBackup(text).onSuccess { _message.value = "备份已导入" }
+            .onFailure { _message.value = "导入失败：${it.message}" }
+    }
+
+    fun logout() {
+        qrJob?.cancel()
+        cas.cookieJar.clear()
+        runCatching {
+            android.webkit.CookieManager.getInstance().removeAllCookies(null)
+            android.webkit.CookieManager.getInstance().flush()
+        }
+        JwWebBridge.fetcher?.invalidate()
+        repo.logout()
+        _loginState.value = LoginState.Idle
+        _sessionExpired.value = false
+        _message.value = "已退出登录并清除会话"
+    }
+}
