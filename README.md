@@ -28,3 +28,8 @@
 ## 安全与隐私
 
 - 账号密码仅保存在本机 Keystore 加密后的 `SharedPreferences`；`allowBackup=false` 且 `data_extraction_rules.xml` 排除全部本地数据。
+
+##参考项目与许可
+
+- JLU_schedule（GPL-3.0）：接口经验（YPSJDD、隐藏 WebView 捕获成绩）与功能对标，未直接复制代码。
+- jlu-jxpg-250609（MIT）：评教页面 React/AntD 自动化经验。
