@@ -125,7 +125,16 @@ class AppRepository private constructor(app: Application) {
         val savedAccount = prefs.getString("saved_account", base.savedAccount) ?: ""
         val encPwd = prefs.getString("saved_password_enc", "") ?: ""
         val pwd = if (encPwd.isNotEmpty()) CryptoStore.decrypt(encPwd) else base.savedPassword
-        return withSports.copy(savedAccount = savedAccount, savedPassword = pwd)
+        val encSports = prefs.getString("sports_user_id_enc", "") ?: ""
+        val sportsUserId = if (encSports.isNotEmpty()) CryptoStore.decrypt(encSports) else base.sportsUserId
+        // 体育场馆 userId 使用 Keystore AES-GCM 加密单独保存，旧版明文迁移后从 settings_json 中移除
+        if (sportsUserId.isNotEmpty() && encSports.isEmpty()) {
+            prefs.edit()
+                .putString("sports_user_id_enc", CryptoStore.encrypt(sportsUserId))
+                .putString("settings_json", json.encodeToString(withSports.copy(savedPassword = "", sportsUserId = "")))
+                .apply()
+        }
+        return withSports.copy(savedAccount = savedAccount, savedPassword = pwd, sportsUserId = sportsUserId)
     }
 
     private fun persistUser(data: UserData) {
@@ -150,9 +159,10 @@ class AppRepository private constructor(app: Application) {
         scope.launch {
             runCatching {
                 prefs.edit()
-                    .putString("settings_json", json.encodeToString(data.copy(savedPassword = "")))
+                    .putString("settings_json", json.encodeToString(data.copy(savedPassword = "", sportsUserId = "")))
                     .putString("saved_account", data.savedAccount)
                     .putString("saved_password_enc", if (data.savedPassword.isNotEmpty()) CryptoStore.encrypt(data.savedPassword) else "")
+                    .putString("sports_user_id_enc", if (data.sportsUserId.isNotEmpty()) CryptoStore.encrypt(data.sportsUserId) else "")
                     .apply()
             }
         }

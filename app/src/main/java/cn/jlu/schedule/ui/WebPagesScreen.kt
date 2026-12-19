@@ -105,6 +105,20 @@ fun WebPagesScreen(vm: MainViewModel, cache: WebPageCache) {
 private fun sportsVenueUrl(clubId: String, userId: String): String =
     "https://ss.jlu.edu.cn/easyserpApp/index.html#/branch?clubId=${Uri.encode(clubId.trim())}&userId=${Uri.encode(userId.trim())}"
 
+/** 支持直接粘贴企业微信复制链接，自动提取链接最后部分的 userId。 */
+private fun normalizeSportsUserId(raw: String): String {
+    val s = raw.trim()
+    if (s.isBlank()) return ""
+    Regex("[?&#]userId=([^&#\\s]+)").find(s)?.let { m ->
+        return runCatching { Uri.decode(m.groupValues[1]) }.getOrDefault(m.groupValues[1]).trim()
+    }
+    if (s.startsWith("http", ignoreCase = true)) {
+        val tail = s.substringAfterLast("/").substringAfterLast("=").substringBefore("&").substringBefore("#").trim()
+        return runCatching { Uri.decode(tail) }.getOrDefault(tail)
+    }
+    return s
+}
+
 /** 体育场馆预约：clubId 固定为 26，userId 填写企业微信获取的码，可修改并保存。 */
 @Composable
 private fun SportsVenueTab(vm: MainViewModel, cache: WebPageCache) {
@@ -119,8 +133,8 @@ private fun SportsVenueTab(vm: MainViewModel, cache: WebPageCache) {
     var editing by rememberSaveable { mutableStateOf(loadedUrl.isBlank()) }
 
     fun applyParams() {
-        val c = clubId.trim()
-        val u = userId.trim()
+        val c = clubId.trim().ifBlank { "26" }
+        val u = normalizeSportsUserId(userId)
         if (c.isBlank() || u.isBlank()) return
         vm.updateSettings { it.copy(sportsClubId = c, sportsUserId = u) }
         clubId = c
@@ -144,6 +158,11 @@ private fun SportsVenueTab(vm: MainViewModel, cache: WebPageCache) {
             title = { Text("场馆参数") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "获取 userId：企业微信 → 体育场馆预约 → 右上角三个点 → 复制链接，链接最后部分即为 userId。一次填写长期有效，加密保存供后续使用。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     OutlinedTextField(
                         value = clubId,
                         onValueChange = { clubId = it.trim() },
@@ -153,8 +172,8 @@ private fun SportsVenueTab(vm: MainViewModel, cache: WebPageCache) {
                     )
                     OutlinedTextField(
                         value = userId,
-                        onValueChange = { userId = it.trim() },
-                        label = { Text("userId（企业微信获取）") },
+                        onValueChange = { userId = it },
+                        label = { Text("userId（可粘贴复制链接）") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
