@@ -61,7 +61,7 @@ import java.time.LocalDate
 @Composable
 fun CampusScreen(vm: MainViewModel) {
     var tab by rememberSaveable { mutableStateOf(0) }
-    val titles = listOf("空闲教室", "教材", "教材评价", "教师评教", "图书馆", "智慧学工", "体育场馆")
+    val titles = listOf("空闲教室", "教材", "教材评价", "教师评教", "图书馆", "智慧学工", "体育场馆", "校园卡管理")
     Column(Modifier.fillMaxSize()) {
         ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
             titles.forEachIndexed { i, t ->
@@ -75,7 +75,8 @@ fun CampusScreen(vm: MainViewModel) {
             3 -> TeachingEvalTab(vm)
             4 -> BrowserWebTab(vm, "图书馆预约", "https://libseat.jlu.edu.cn/")
             5 -> BrowserWebTab(vm, "智慧学工", "https://zhxg.jlu.edu.cn/mstudent/home/appcenter")
-            else -> SportsVenueTab(vm)
+            6 -> SportsVenueTab(vm)
+            else -> BrowserWebTab(vm, "校园卡管理", "https://ykt.jlu.edu.cn/plat/login?synAccessSource=h5&loginFrom=h5&type=login")
         }
     }
 }
