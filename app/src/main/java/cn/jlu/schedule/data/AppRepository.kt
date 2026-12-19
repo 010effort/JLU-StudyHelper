@@ -173,7 +173,7 @@ class AppRepository private constructor(app: Application) {
         _user.value = next
         persistUser(next)
         runCatching { ReminderScheduler.scheduleNext(appContext, next, _settings.value) }
-        runCatching { cn.jlu.schedule.widget.ScheduleWidgetProvider.updateAll(appContext) }
+        runCatching { cn.jlu.schedule.widget.ScheduleWidgets.updateAll(appContext) }
         return next
     }
 
@@ -182,7 +182,7 @@ class AppRepository private constructor(app: Application) {
         _settings.value = next
         persistSettings(next)
         runCatching { ReminderScheduler.scheduleNext(appContext, _user.value, next) }
-        runCatching { cn.jlu.schedule.widget.ScheduleWidgetProvider.updateAll(appContext) }
+        runCatching { cn.jlu.schedule.widget.ScheduleWidgets.updateAll(appContext) }
     }
 
     fun logout() {

@@ -533,6 +533,43 @@ class LogicTest {
         assertEquals("", parse(""))
     }
 
+    @Test fun widgetDayItemsSupportDateOffset() {
+        val u = Fixtures.userData()
+        val examDay = cn.jlu.schedule.widget.ScheduleWidgetData.itemsForDate(u, SettingsData(), LocalDate.of(2026, 9, 10))
+        assertTrue(examDay.any { it.title.contains("离散数学") && it.title.contains("考试") })
+        val otherDay = cn.jlu.schedule.widget.ScheduleWidgetData.itemsForDate(u, SettingsData(), LocalDate.of(2026, 9, 13))
+        assertTrue(otherDay.isEmpty())
+    }
+
+    @Test fun weekTimetableDataBuildsWeekGrid() {
+        val u = Fixtures.userData()
+        val today = LocalDate.of(2026, 9, 7)
+        val plan = cn.jlu.schedule.widget.WeekTimetableData.build(u, SettingsData(), 0, today)!!
+        assertEquals(1, plan.week)
+        assertEquals(1, plan.currentWeek)
+        assertEquals(7, plan.dates.size)
+        assertEquals(12, plan.periods.size)
+        val math1 = plan.cells[1 to 1]
+        assertNotNull(math1)
+        assertTrue(math1!!.title.contains("高等数学"))
+        assertTrue(math1.showText)
+        val math2 = plan.cells[1 to 2]
+        assertNotNull(math2)
+        assertFalse(math2!!.showText)
+        assertEquals(math1.color, math2.color)
+        assertNotNull(plan.cells[1 to 3])
+        assertNotNull(plan.cells[1 to 4])
+        val cs = plan.cells[2 to 1]
+        assertNotNull(cs)
+        assertTrue(cs!!.title.contains("数据结构"))
+        assertNull(plan.cells[3 to 1])
+        val next = cn.jlu.schedule.widget.WeekTimetableData.build(u, SettingsData(), 1, today)!!
+        assertEquals(2, next.week)
+        assertNotNull(next.cells[1 to 1])
+        val prevClamped = cn.jlu.schedule.widget.WeekTimetableData.build(u, SettingsData(), -5, today)!!
+        assertEquals(1, prevClamped.week)
+    }
+
     @Test fun widgetTodayItemsCombineCoursesExamAndEvents() {
         val u = Fixtures.userData().copy(
             events = listOf(

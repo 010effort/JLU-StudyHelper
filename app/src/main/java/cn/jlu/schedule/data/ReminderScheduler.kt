@@ -284,6 +284,6 @@ class BootReceiver : BroadcastReceiver() {
         val app = context.applicationContext as? android.app.Application ?: return
         val repo = AppRepository.get(app)
         runCatching { ReminderScheduler.scheduleNext(app, repo.user.value, repo.settings.value) }
-        runCatching { cn.jlu.schedule.widget.ScheduleWidgetProvider.updateAll(app) }
+        runCatching { cn.jlu.schedule.widget.ScheduleWidgets.updateAll(app) }
     }
 }

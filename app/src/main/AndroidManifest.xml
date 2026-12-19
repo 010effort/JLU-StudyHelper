@@ -32,10 +32,13 @@
             </intent-filter>
         </activity>
         <receiver android:name=".data.ReminderReceiver" android:exported="false" />
-        <receiver android:name=".widget.ScheduleWidgetProvider" android:exported="true">
+        <receiver android:name=".widget.ScheduleWidgetProvider" android:exported="true" android:label="今日课表">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="cn.jlu.schedule.action.REFRESH_WIDGET" />
+                <action android:name="cn.jlu.schedule.action.DAY_PREV" />
+                <action android:name="cn.jlu.schedule.action.DAY_NEXT" />
+                <action android:name="cn.jlu.schedule.action.DAY_TODAY" />
                 <action android:name="android.intent.action.DATE_CHANGED" />
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
@@ -43,6 +46,21 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/schedule_widget_info" />
+        </receiver>
+        <receiver android:name=".widget.WeekTimetableWidgetProvider" android:exported="true" android:label="周课表">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="cn.jlu.schedule.action.REFRESH_WEEK_WIDGET" />
+                <action android:name="cn.jlu.schedule.action.WEEK_PREV" />
+                <action android:name="cn.jlu.schedule.action.WEEK_NEXT" />
+                <action android:name="cn.jlu.schedule.action.WEEK_CURRENT" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/week_widget_info" />
         </receiver>
         <service
             android:name=".widget.ScheduleWidgetService"

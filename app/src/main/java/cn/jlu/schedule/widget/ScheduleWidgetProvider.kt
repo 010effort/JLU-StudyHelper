@@ -20,6 +20,21 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
+internal const val WIDGET_PREFS_NAME = "jlu_widget_state"
+
+internal fun widgetPrefs(context: Context) =
+    context.applicationContext.getSharedPreferences(WIDGET_PREFS_NAME, Context.MODE_PRIVATE)
+
+internal fun openAppPendingIntent(context: Context): PendingIntent {
+    val openIntent = Intent(context, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    }
+    return PendingIntent.getActivity(
+        context, 0, openIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+}
+
 data class WidgetScheduleItem(
     val time: String,
     val title: String,
@@ -31,12 +46,20 @@ data class WidgetScheduleItem(
 object ScheduleWidgetData {
     private val timeFmt = DateTimeFormatter.ofPattern("HH:mm")
 
-    fun todayItems(user: UserData, settings: SettingsData, today: LocalDate = LocalDate.now()): List<WidgetScheduleItem> {
+    fun todayItems(user: UserData, settings: SettingsData, today: LocalDate = LocalDate.now()): List<WidgetScheduleItem> =
+        itemsForDate(user, settings, today)
+
+    /** 按指定日期构造小组件日程条目（供「今日课表」切换上一天/下一天使用）。 */
+    fun itemsForDate(user: UserData, settings: SettingsData, date: LocalDate): List<WidgetScheduleItem> {
         val out = ArrayList<WidgetScheduleItem>()
         val sem = user.semesters.firstOrNull { it.id == user.currentSemesterId } ?: user.semesters.lastOrNull()
         if (sem != null) {
             val courses = user.courses.filter { it.semesterId == sem.id }
-            ScheduleLogic.todayOccurrences(courses, sem, today).forEach { occ ->
+            val week = ScheduleLogic.currentWeek(sem, date)
+            val occurrences = if (week in 1..sem.totalWeeks) {
+                ScheduleLogic.occurrences(courses, sem, week).filter { it.date == date }.sortedBy { it.meeting.startPeriod }
+            } else emptyList()
+            occurrences.forEach { occ ->
                 val start = ScheduleLogic.periodTime(settings.periodTimes, occ.meeting.startPeriod)?.start.orEmpty()
                 val end = ScheduleLogic.periodTime(settings.periodTimes, occ.meeting.endPeriod)?.end.orEmpty()
                 val idx = courses.indexOfFirst { it.id == occ.course.id }.coerceAtLeast(0)
@@ -56,7 +79,7 @@ object ScheduleWidgetData {
                 )
             }
             user.exams.filter { ex ->
-                ex.semesterId == sem.id && ScheduleLogic.parseDateTime(ex.startTime)?.toLocalDate() == today
+                ex.semesterId == sem.id && ScheduleLogic.parseDateTime(ex.startTime)?.toLocalDate() == date
             }.forEach { ex ->
                 val st = ScheduleLogic.parseDateTime(ex.startTime) ?: return@forEach
                 val en = ScheduleLogic.parseDateTime(ex.endTime)?.takeIf { it.isAfter(st) } ?: st.plusHours(2)
@@ -77,7 +100,7 @@ object ScheduleWidgetData {
         }
         // 自定义日程
         user.events.filter {
-            (it.semesterId.isBlank() || it.semesterId == sem?.id) && it.date == today.toString()
+            (it.semesterId.isBlank() || it.semesterId == sem?.id) && it.date == date.toString()
         }.forEach { ev ->
             val st = runCatching { LocalTime.parse(ev.startTime) }.getOrNull()
             val en = runCatching { LocalTime.parse(ev.endTime) }.getOrNull()
@@ -104,6 +127,14 @@ object ScheduleWidgetData {
     }
 }
 
+/** 统一刷新课表相关桌面小组件。 */
+object ScheduleWidgets {
+    fun updateAll(context: Context) {
+        runCatching { ScheduleWidgetProvider.updateAll(context) }
+        runCatching { WeekTimetableWidgetProvider.updateAll(context) }
+    }
+}
+
 class ScheduleWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         appWidgetIds.forEach { id -> updateWidget(context, appWidgetManager, id) }
@@ -116,11 +147,35 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
             ACTION_REFRESH -> updateAll(context)
+
+            ACTION_DAY_PREV, ACTION_DAY_NEXT, ACTION_DAY_TODAY -> {
+                val id = intent.getIntExtra(EXTRA_WIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+                if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                    val p = widgetPrefs(context)
+                    val key = "day_offset_$id"
+                    val old = p.getInt(key, 0)
+                    val next = when (intent.action) {
+                        ACTION_DAY_PREV -> old - 1
+                        ACTION_DAY_NEXT -> old + 1
+                        else -> 0
+                    }.coerceIn(-365, 365)
+                    p.edit().putInt(key, next).apply()
+                    val mgr = AppWidgetManager.getInstance(context.applicationContext)
+                    updateWidget(context.applicationContext, mgr, id)
+                }
+            }
         }
     }
 
     companion object {
         const val ACTION_REFRESH = "cn.jlu.schedule.action.REFRESH_WIDGET"
+        const val ACTION_DAY_PREV = "cn.jlu.schedule.action.DAY_PREV"
+        const val ACTION_DAY_NEXT = "cn.jlu.schedule.action.DAY_NEXT"
+        const val ACTION_DAY_TODAY = "cn.jlu.schedule.action.DAY_TODAY"
+        const val EXTRA_WIDGET_ID = "widget_id"
+
+        fun dayOffset(context: Context, widgetId: Int): Int =
+            widgetPrefs(context).getInt("day_offset_$widgetId", 0)
 
         fun updateAll(context: Context) {
             val appContext = context.applicationContext
@@ -129,23 +184,35 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             ids.forEach { id -> updateWidget(appContext, mgr, id) }
         }
 
+        private fun actionPending(context: Context, widgetId: Int, action: String, requestCode: Int): PendingIntent {
+            val intent = Intent(context, ScheduleWidgetProvider::class.java).apply {
+                this.action = action
+                putExtra(EXTRA_WIDGET_ID, widgetId)
+            }
+            return PendingIntent.getBroadcast(
+                context, requestCode, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
         fun updateWidget(context: Context, mgr: AppWidgetManager, widgetId: Int) {
-            val views = RemoteViews(context.packageName, R.layout.widget_schedule)
-            views.setTextViewText(R.id.widget_header, "今日 · ${ScheduleLogic.formatDate(LocalDate.now())}")
-            val listIntent = Intent(context, ScheduleWidgetService::class.java).apply {
+            val appContext = context.applicationContext
+            val views = RemoteViews(appContext.packageName, R.layout.widget_schedule)
+            val offset = dayOffset(appContext, widgetId)
+            val date = LocalDate.now().plusDays(offset.toLong())
+            val label = if (offset == 0) "今日 · ${ScheduleLogic.formatDate(date)}" else ScheduleLogic.formatDate(date)
+            views.setTextViewText(R.id.widget_header, label)
+            val listIntent = Intent(appContext, ScheduleWidgetService::class.java).apply {
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                putExtra(EXTRA_WIDGET_ID, widgetId)
             }
             views.setRemoteAdapter(R.id.widget_list, listIntent)
             views.setEmptyView(R.id.widget_list, R.id.widget_empty)
-            val openIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-            val pending = PendingIntent.getActivity(
-                context, 0, openIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
+            val pending = openAppPendingIntent(appContext)
             views.setPendingIntentTemplate(R.id.widget_list, pending)
             views.setOnClickPendingIntent(R.id.widget_header, pending)
+            views.setOnClickPendingIntent(R.id.widget_prev, actionPending(appContext, widgetId, ACTION_DAY_PREV, widgetId * 10 + 1))
+            views.setOnClickPendingIntent(R.id.widget_next, actionPending(appContext, widgetId, ACTION_DAY_NEXT, widgetId * 10 + 2))
             mgr.updateAppWidget(widgetId, views)
             mgr.notifyAppWidgetViewDataChanged(widgetId, R.id.widget_list)
         }
@@ -154,16 +221,26 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
 
 class ScheduleWidgetService : android.widget.RemoteViewsService() {
     override fun onGetViewFactory(intent: Intent): RemoteViewsFactory =
-        Factory(applicationContext)
+        Factory(
+            applicationContext,
+            intent.getIntExtra(ScheduleWidgetProvider.EXTRA_WIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+        )
 
-    private class Factory(private val context: Context) : RemoteViewsFactory {
+    private class Factory(private val context: Context, private val widgetId: Int) : RemoteViewsFactory {
         private var items: List<WidgetScheduleItem> = emptyList()
 
         override fun onCreate() {}
         override fun onDataSetChanged() {
             val app = context.applicationContext as? Application
             val repo = app?.let { AppRepository.get(it) } ?: return
-            items = ScheduleWidgetData.todayItems(repo.user.value, repo.settings.value)
+            val offset = if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                ScheduleWidgetProvider.dayOffset(context, widgetId)
+            } else 0
+            items = ScheduleWidgetData.itemsForDate(
+                repo.user.value,
+                repo.settings.value,
+                LocalDate.now().plusDays(offset.toLong())
+            )
         }
         override fun onDestroy() {}
         override fun getCount(): Int = items.size
