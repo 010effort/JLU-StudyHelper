@@ -95,7 +95,7 @@ fun WebPagesScreen(vm: MainViewModel, cache: WebPageCache) {
         }
         // 仅创建当前选中页面的 WebView，其余页面不发起请求
         when (tab) {
-            0 -> BrowserWebTab(vm, cache, "图书馆预约", "https://libseat.jlu.edu.cn/")
+            0 -> LibrarySeatTab(vm, cache)
             1 -> BrowserWebTab(vm, cache, "智慧学工", "https://zhxg.jlu.edu.cn/mstudent/home/appcenter")
             2 -> SportsVenueTab(vm, cache)
             else -> BrowserWebTab(vm, cache, "校园卡管理", "https://ykt.jlu.edu.cn/plat/login?synAccessSource=h5&loginFrom=h5&type=login")
@@ -201,12 +201,13 @@ private fun SportsVenueTab(vm: MainViewModel, cache: WebPageCache) {
 /** 通用内嵌浏览器页面：复用缓存的 WebView，只在首次打开时加载页面。 */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun BrowserWebTab(
+internal fun BrowserWebTab(
     vm: MainViewModel,
     cache: WebPageCache,
     title: String,
     url: String,
-    onEditParams: (() -> Unit)? = null
+    onEditParams: (() -> Unit)? = null,
+    editLabel: String = "参数"
 ) {
     val existing = remember(url) { cache.get(url) }
     var progress by remember(url) { mutableStateOf(if (existing != null) 100 else 0) }
@@ -253,7 +254,7 @@ private fun BrowserWebTab(
                 Text("$progress%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (onEditParams != null) {
-                OutlinedButton(onClick = onEditParams) { Text("参数") }
+                OutlinedButton(onClick = onEditParams) { Text(editLabel) }
             }
             OutlinedButton(onClick = { webView.reload() }) { Text("刷新") }
             OutlinedButton(onClick = { webView.loadUrl(url) }) { Text("首页") }

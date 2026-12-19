@@ -18,6 +18,8 @@ import cn.jlu.schedule.data.JwNativeClient
 import cn.jlu.schedule.data.JwWebBridge
 import cn.jlu.schedule.data.JwParsers
 import cn.jlu.schedule.data.JwWebCapture
+import cn.jlu.schedule.data.LibraryAuth
+import cn.jlu.schedule.data.LibrarySeatClient
 import cn.jlu.schedule.data.SessionExpiredException
 import cn.jlu.schedule.data.Meeting
 import cn.jlu.schedule.data.Notice
@@ -65,6 +67,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val cas: CasClient by lazy { CasClient(app) }
     private val jw: JwNativeClient by lazy { JwNativeClient(cas) }
     private val noticeRepo = NoticeRepository()
+    val librarySeatClient: LibrarySeatClient by lazy { LibrarySeatClient(app) }
 
     val user: StateFlow<UserData> = repo.user
     val settings: StateFlow<SettingsData> = repo.settings
@@ -115,6 +118,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearMessage() { _message.value = null }
     fun notify(msg: String) { _message.value = msg }
+
+    /** 使用当前 CAS 会话为图书馆座位系统换取票据并登录，成功返回加密保存的会话。 */
+    suspend fun loginLibraryWithCas(): Result<LibraryAuth> = runCatching {
+        val service = "https://libseat.jlu.edu.cn/pages/user/auth"
+        val ticket = cas.fetchServiceTicket(service)
+            ?: error("统一身份认证会话不可用，请先在「我的」重新登录教务，或手动粘贴 Token")
+        librarySeatClient.exchangeCasTicket(ticket).also { librarySeatClient.saveAuth(it) }
+    }
 
     // ---------------- 登录 ----------------
 

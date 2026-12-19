@@ -565,6 +565,26 @@ class CasClient(context: Context) {
         }.getOrDefault(false)
     }
 
+    /** 使用现有 CAS 会话（TGC）为任意 service 静默换取服务票据；CAS 会话失效时返回 null。 */
+    suspend fun fetchServiceTicket(service: String): String? = withContext(Dispatchers.IO) {
+        if (!hasCasCookie()) return@withContext null
+        runCatching {
+            val serviceEnc = URLEncoder.encode(service, "UTF-8").replace("+", "%20").replace("*", "%2A")
+            val url = "$CAS_BASE/login?service=$serviceEnc"
+            val req = Request.Builder().url(url)
+                .header("User-Agent", UA)
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .get().build()
+            webClient.newCall(req).execute().use { resp ->
+                val finalUrl = resp.request.url
+                val ticket = finalUrl.queryParameter("ticket")
+                if (!ticket.isNullOrBlank()) return@use ticket
+                val body = resp.body?.string().orEmpty()
+                Regex("[?&]ticket=([^&#\\s\"']+)").find(body)?.groupValues?.get(1)
+            }
+        }.getOrNull()
+    }
+
     suspend fun hasCasCookie(): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             val url = "https://cas.jlu.edu.cn/".toHttpUrlOrNull() ?: return@runCatching false
