@@ -179,7 +179,7 @@ private fun SportsVenueTab(vm: MainViewModel, cache: WebPageCache) {
             }
         }
     } else {
-        BrowserWebTab(vm, cache, "体育场馆预约", loadedUrl, onEditParams = { editing = true })
+        BrowserWebTab(vm, cache, "体育场馆预约", loadedUrl, onEditParams = { editing = true }, adaptDark = true)
     }
     if (editing) {
         AlertDialog(
