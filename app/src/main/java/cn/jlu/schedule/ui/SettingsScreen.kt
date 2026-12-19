@@ -75,9 +75,39 @@ fun SettingsScreen(vm: MainViewModel, onOpenLogin: () -> Unit) {
     val syncing by vm.syncing.collectAsStateWithLifecycle()
     val syncMessage by vm.syncMessage.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var showImport by remember { mutableStateOf(false) }
-    var importText by remember { mutableStateOf("") }
     var showPeriods by remember { mutableStateOf(false) }
+    var pendingBackupText by remember { mutableStateOf("") }
+    val exportBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            val text = pendingBackupText
+            if (text.isNotBlank()) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                        out.write(text.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                    } ?: error("无法打开输出文件")
+                }.onSuccess {
+                    vm.notify("备份已保存")
+                }.onFailure {
+                    vm.notify("保存失败：${it.message ?: "未知错误"}")
+                }
+            }
+        }
+        pendingBackupText = ""
+    }
+    val importBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    input.readBytes().toString(Charsets.UTF_8)
+                } ?: error("无法打开备份文件")
+            }.onSuccess { text ->
+                if (text.isBlank()) vm.notify("备份文件为空") else vm.importBackup(text)
+            }.onFailure {
+                vm.notify("读取失败：${it.message ?: "未知错误"}")
+            }
+        }
+    }
     val sem = user.semesters.firstOrNull { it.id == user.currentSemesterId }
     val compact = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
     var pendingTestSeconds by remember { mutableStateOf<Int?>(null) }
@@ -467,18 +497,26 @@ fun SettingsScreen(vm: MainViewModel, onOpenLogin: () -> Unit) {
         SectionCard(title = "数据与备份") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
-                    onClick = { shareText(context, "jlu学习助手 备份", vm.exportBackup(), "application/json") },
+                    onClick = {
+                        runCatching { vm.exportBackup() }
+                            .onSuccess { text ->
+                                pendingBackupText = text
+                                val name = "jlu-learning-assistant-backup-${SimpleDateFormat("yyyyMMdd-HHmm", Locale.getDefault()).format(Date())}.json"
+                                exportBackupLauncher.launch(name)
+                            }
+                            .onFailure { vm.notify("导出失败：${it.message ?: "未知错误"}") }
+                    },
                     contentPadding = compact,
                     modifier = Modifier.weight(1f)
                 ) { Text("导出备份") }
                 OutlinedButton(
-                    onClick = { showImport = true },
+                    onClick = { importBackupLauncher.launch(arrayOf("*/*")) },
                     contentPadding = compact,
                     modifier = Modifier.weight(1f)
                 ) { Text("导入备份") }
             }
             Spacer(Modifier.height(6.dp))
-            Text("备份不含账号与 Cookie", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("备份不含账号与 Cookie，导出为 JSON 文件", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         SectionCard(title = "关于") {
@@ -534,21 +572,4 @@ fun SettingsScreen(vm: MainViewModel, onOpenLogin: () -> Unit) {
         )
     }
 
-    if (showImport) {
-        AlertDialog(
-            onDismissRequest = { showImport = false },
-            title = { Text("导入备份") },
-            text = {
-                OutlinedTextField(
-                    importText, { importText = it },
-                    label = { Text("备份 JSON") },
-                    modifier = Modifier.fillMaxWidth().height(160.dp)
-                )
-            },
-            confirmButton = {
-                Button(onClick = { vm.importBackup(importText); importText = ""; showImport = false }, enabled = importText.isNotBlank()) { Text("导入") }
-            },
-            dismissButton = { TextButton(onClick = { showImport = false }) { Text("取消") } }
-        )
     }
-}
