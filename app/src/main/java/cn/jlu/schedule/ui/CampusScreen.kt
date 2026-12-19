@@ -35,6 +35,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -61,157 +62,19 @@ import java.time.LocalDate
 @Composable
 fun CampusScreen(vm: MainViewModel) {
     var tab by rememberSaveable { mutableStateOf(0) }
-    val titles = listOf("空闲教室", "教材", "教材评价", "教师评教", "图书馆", "智慧学工", "体育场馆", "校园卡管理")
+    val titles = listOf("空闲教室", "教材", "教材评价", "教师评教")
     Column(Modifier.fillMaxSize()) {
-        ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
+        TabRow(selectedTabIndex = tab) {
             titles.forEachIndexed { i, t ->
-                Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t, maxLines = 1) })
+                Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) })
             }
         }
         when (tab) {
             0 -> ClassroomTab(vm)
             1 -> TextbookTab(vm)
             2 -> TextbookEvalTab(vm)
-            3 -> TeachingEvalTab(vm)
-            4 -> BrowserWebTab(vm, "图书馆预约", "https://libseat.jlu.edu.cn/")
-            5 -> BrowserWebTab(vm, "智慧学工", "https://zhxg.jlu.edu.cn/mstudent/home/appcenter")
-            6 -> SportsVenueTab(vm)
-            else -> BrowserWebTab(vm, "校园卡管理", "https://ykt.jlu.edu.cn/plat/login?synAccessSource=h5&loginFrom=h5&type=login")
+            else -> TeachingEvalTab(vm)
         }
-    }
-}
-
-private fun sportsVenueUrl(clubId: String, userId: String): String =
-    "https://ss.jlu.edu.cn/easyserpApp/index.html#/branch?clubId=${Uri.encode(clubId.trim())}&userId=${Uri.encode(userId.trim())}"
-
-/** 体育场馆预约：clubId 固定为 26，userId 填写企业微信获取的码，可修改并保存。 */
-@Composable
-private fun SportsVenueTab(vm: MainViewModel) {
-    val settings by vm.settings.collectAsStateWithLifecycle()
-    val initialClub = settings.sportsClubId.trim().ifBlank { "26" }
-    val initialUser = settings.sportsUserId.trim()
-    var clubId by rememberSaveable { mutableStateOf(initialClub) }
-    var userId by rememberSaveable { mutableStateOf(initialUser) }
-    var loadedUrl by rememberSaveable {
-        mutableStateOf(if (initialClub.isNotBlank() && initialUser.isNotBlank()) sportsVenueUrl(initialClub, initialUser) else "")
-    }
-    var editing by rememberSaveable { mutableStateOf(loadedUrl.isBlank()) }
-
-    fun applyParams() {
-        val c = clubId.trim()
-        val u = userId.trim()
-        if (c.isBlank() || u.isBlank()) return
-        vm.updateSettings { it.copy(sportsClubId = c, sportsUserId = u) }
-        clubId = c
-        userId = u
-        loadedUrl = sportsVenueUrl(c, u)
-        editing = false
-    }
-
-    if (loadedUrl.isBlank()) {
-        Box(Modifier.fillMaxSize().padding(14.dp), contentAlignment = Alignment.Center) {
-            if (!editing) {
-                OutlinedButton(onClick = { editing = true }) { Text("填写场馆参数") }
-            }
-        }
-    } else {
-        BrowserWebTab(vm, "体育场馆预约", loadedUrl, onEditParams = { editing = true })
-    }
-    if (editing) {
-        AlertDialog(
-            onDismissRequest = { editing = false },
-            title = { Text("场馆参数") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = clubId,
-                        onValueChange = { clubId = it.trim() },
-                        label = { Text("clubId（默认 26）") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = userId,
-                        onValueChange = { userId = it.trim() },
-                        label = { Text("userId（企业微信获取）") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(enabled = clubId.isNotBlank() && userId.isNotBlank(), onClick = { applyParams() }) { Text("打开") }
-            },
-            dismissButton = {
-                TextButton(onClick = { editing = false }) { Text("取消") }
-            }
-        )
-    }
-}
-
-/** 通用内嵌浏览器页面：直接展示学校网站（图书馆预约 / 智慧学工 / 体育场馆），支持刷新、返回首页与网页内后退。 */
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun BrowserWebTab(vm: MainViewModel, title: String, url: String, onEditParams: (() -> Unit)? = null) {
-    val context = LocalContext.current
-    var progress by remember { mutableStateOf(0) }
-    var canGoBack by remember { mutableStateOf(false) }
-    val webView = remember(url) {
-        WebView(context).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.databaseEnabled = true
-            settings.useWideViewPort = true
-            settings.loadWithOverviewMode = true
-            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            settings.javaScriptCanOpenWindowsAutomatically = true
-            settings.setSupportMultipleWindows(false)
-            val cm = CookieManager.getInstance()
-            cm.setAcceptCookie(true)
-            cm.setAcceptThirdPartyCookies(this, true)
-            webChromeClient = object : WebChromeClient() {
-                override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                    progress = newProgress
-                }
-            }
-            webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, loadedUrl: String?) {
-                    canGoBack = view?.canGoBack() == true
-                    progress = 100
-                }
-            }
-            runCatching { vm.syncCookiesToWebView() }
-            loadUrl(url)
-        }
-    }
-    DisposableEffect(webView) {
-        onDispose {
-            runCatching {
-                webView.stopLoading()
-                webView.destroy()
-            }
-        }
-    }
-    BackHandler(enabled = canGoBack) {
-        if (webView.canGoBack()) webView.goBack() else canGoBack = false
-    }
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            if (progress in 1..99) {
-                Text("$progress%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (onEditParams != null) {
-                OutlinedButton(onClick = onEditParams) { Text("参数") }
-            }
-            OutlinedButton(onClick = { webView.reload() }) { Text("刷新") }
-            OutlinedButton(onClick = { webView.loadUrl(url) }) { Text("首页") }
-        }
-        AndroidView(factory = { webView }, modifier = Modifier.fillMaxWidth().weight(1f))
     }
 }
 

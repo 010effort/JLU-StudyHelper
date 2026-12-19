@@ -15,6 +15,7 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Place
@@ -28,6 +29,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -41,6 +43,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -55,6 +58,8 @@ import cn.jlu.schedule.ui.NoticesScreen
 import cn.jlu.schedule.data.JwWebBridge
 import cn.jlu.schedule.data.JwWebFetcher
 import cn.jlu.schedule.ui.SettingsScreen
+import cn.jlu.schedule.ui.WebPageCache
+import cn.jlu.schedule.ui.WebPagesScreen
 
 class MainActivity : ComponentActivity() {
     private var jwFetcher: JwWebFetcher? = null
@@ -90,6 +95,11 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AppRoot(vm: MainViewModel = viewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val webPageCache = remember { WebPageCache(context) }
+    DisposableEffect(Unit) {
+        onDispose { webPageCache.clear() }
+    }
     val darkTheme = when (settings.themeMode) {
         "light" -> false
         "dark" -> true
@@ -107,7 +117,7 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
 
     LaunchedEffect(sessionExpired) {
         if (sessionExpired) {
-            tab = 4
+            tab = 5
             showLogin = true
         }
     }
@@ -142,8 +152,9 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                 Triple("日历", Icons.Default.DateRange, 0),
                 Triple("学业", Icons.Default.Star, 1),
                 Triple("校园", Icons.Default.Place, 2),
-                Triple("通知", Icons.Default.Notifications, 3),
-                Triple("我的", Icons.Default.Person, 4)
+                Triple("网页", Icons.Default.Menu, 3),
+                Triple("通知", Icons.Default.Notifications, 4),
+                Triple("我的", Icons.Default.Person, 5)
             )
             val pagerState = rememberPagerState(initialPage = tab, pageCount = { items.size })
             LaunchedEffect(pagerState) {
@@ -202,7 +213,8 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                                 0 -> CalendarScreen(vm)
                                 1 -> AcademicHubScreen(vm)
                                 2 -> CampusScreen(vm)
-                                3 -> NoticesScreen(vm) { n ->
+                                3 -> WebPagesScreen(vm, webPageCache)
+                                4 -> NoticesScreen(vm) { n ->
                                     detailNoticeId = n.id
                                     vm.openNotice(n)
                                 }
