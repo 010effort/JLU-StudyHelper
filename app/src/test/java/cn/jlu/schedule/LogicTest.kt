@@ -529,6 +529,10 @@ class LogicTest {
         assertEquals("abc123", parse("https://ss.jlu.edu.cn/easyserpApp/index.html#/branch?clubId=26&userId=abc123"))
         assertEquals("abc123", parse("https://ss.jlu.edu.cn/easyserpApp/index.html#/branch?userId=abc123&clubId=26"))
         assertEquals("abc123", parse("https://ss.jlu.edu.cn/easyserpApp/index.html#/branch/abc123"))
+        assertEquals("abc123", parse("https://ss.jlu.edu.cn/easyserpApp/index.html#/branch/abc123?from=wx"))
+        assertEquals("abc+123", parse("https://ss.jlu.edu.cn/easyserpApp/index.html#/branch?clubId=26&userid=abc%2B123"))
+        assertEquals("xyz789", parse("https://ss.jlu.edu.cn/easyserpApp/index.html#/branch?loginCode=xyz789"))
+        assertEquals("abc123", parse("  \"https://ss.jlu.edu.cn/easyserpApp/index.html#/branch?clubId=26&userId=abc123\"  "))
         assertEquals("plain-code", parse("  plain-code  "))
         assertEquals("", parse(""))
     }

@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -109,16 +110,31 @@ fun WebPagesScreen(vm: MainViewModel, cache: WebPageCache) {
 private fun sportsVenueUrl(clubId: String, userId: String): String =
     "https://ss.jlu.edu.cn/easyserpApp/index.html#/branch?clubId=${Uri.encode(clubId.trim())}&userId=${Uri.encode(userId.trim())}"
 
-/** 支持直接粘贴企业微信复制链接，自动提取链接最后部分的 userId。 */
+private fun decodeSportsComponent(s: String): String =
+    runCatching { java.net.URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") }.getOrDefault(s)
+
+/** 支持直接粘贴企业微信复制链接，自动提取链接最后部分的 userId（兼容 userId/loginCode、大小写、编码与 /branch/{id} 形式）。 */
 internal fun normalizeSportsUserId(raw: String): String {
-    val s = raw.trim()
+    val s = raw.trim().trim('"', '\'', '‘', '’', '“', '”')
     if (s.isBlank()) return ""
-    Regex("[?&#]userId=([^&#\\s]+)").find(s)?.let { m ->
-        return runCatching { Uri.decode(m.groupValues[1]) }.getOrDefault(m.groupValues[1]).trim()
+    val decoded = decodeSportsComponent(s)
+    val userPattern = Regex("(?:^|[?&#])user(?:Id|id)=([^&#\\s]+)", RegexOption.IGNORE_CASE)
+    val codePattern = Regex("(?:^|[?&#])loginCode=([^&#\\s]+)", RegexOption.IGNORE_CASE)
+    val m = userPattern.find(s) ?: userPattern.find(decoded)
+        ?: codePattern.find(s) ?: codePattern.find(decoded)
+    if (m != null) {
+        val v = decodeSportsComponent(m.groupValues[1]).trim()
+        if (v.isNotBlank()) return v
     }
-    if (s.startsWith("http", ignoreCase = true)) {
-        val tail = s.substringAfterLast("/").substringAfterLast("=").substringBefore("&").substringBefore("#").trim()
-        return runCatching { Uri.decode(tail) }.getOrDefault(tail)
+    if (s.startsWith("http", ignoreCase = true) || decoded.startsWith("http", ignoreCase = true)) {
+        val src = if (decoded.startsWith("http", ignoreCase = true)) decoded else s
+        val frag = src.substringAfter("#", "")
+        val candidate = (if (frag.contains("/")) frag else src.substringBefore("#"))
+            .substringBefore("?")
+            .trimEnd('/')
+            .substringAfterLast("/")
+            .trim()
+        return decodeSportsComponent(candidate)
     }
     return s
 }
@@ -135,6 +151,7 @@ private fun detachForReuse(wv: WebView) {
 @Composable
 private fun SportsVenueTab(vm: MainViewModel, cache: WebPageCache) {
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val clipboard = LocalClipboardManager.current
     val initialClub = settings.sportsClubId.trim().ifBlank { "26" }
     val initialUser = settings.sportsUserId.trim()
     var clubId by rememberSaveable { mutableStateOf(initialClub) }
@@ -189,6 +206,21 @@ private fun SportsVenueTab(vm: MainViewModel, cache: WebPageCache) {
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            val text = runCatching { clipboard.getText()?.text }.getOrNull().orEmpty()
+                            if (text.isNotBlank()) userId = text
+                        }) { Text("从剪贴板粘贴") }
+                        val preview = normalizeSportsUserId(userId)
+                        if (preview.isNotBlank() && preview != userId.trim()) {
+                            Text(
+                                "识别到 userId：$preview",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
             },
             confirmButton = {
