@@ -5,16 +5,26 @@ import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.runtime.CompositionLocalProvider
 import cn.jlu.schedule.ui.LocalPagerSwipeController
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Menu
@@ -23,8 +33,6 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -40,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -159,32 +168,55 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                 Triple("我的", Icons.Default.Person, 5)
             )
             val pagerState = rememberPagerState(initialPage = tab, pageCount = { items.size })
+            val scope = rememberCoroutineScope()
             var pagerSwipeEnabled by remember { mutableStateOf(true) }
             val pagerSwipeController = remember { { enabled: Boolean -> pagerSwipeEnabled = enabled } }
             LaunchedEffect(pagerState) {
-                snapshotFlow { pagerState.currentPage }.distinctUntilChanged().collect { page ->
+                snapshotFlow { pagerState.settledPage }.distinctUntilChanged().collect { page ->
                     if (tab != page) tab = page
                 }
             }
             LaunchedEffect(tab) {
-                if (pagerState.currentPage != tab) pagerState.animateScrollToPage(tab)
+                if (pagerState.currentPage != tab || pagerState.currentPageOffsetFraction != 0f) {
+                    pagerState.animateScrollToPage(tab)
+                }
             }
             val showBottomBar = !settings.autoHideBottomBar || bottomBarVisible
             Scaffold(
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 bottomBar = {
                     if (showBottomBar) {
-                        NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
-                            items.forEach { (label, icon, index) ->
-                                NavigationBarItem(
-                                    selected = tab == index,
-                                    onClick = {
-                                        tab = index
-                                        bottomBarVisible = true
-                                    },
-                                    icon = { Icon(icon, contentDescription = label) },
-                                    label = { Text(label) }
-                                )
+                        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
+                            Row(
+                                Modifier.fillMaxWidth().navigationBarsPadding().height(64.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                items.forEach { (label, icon, index) ->
+                                    val selected = tab == index
+                                    val contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                    Column(
+                                        Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                                            .clickable {
+                                                bottomBarVisible = true
+                                                if (tab == index) {
+                                                    if (pagerState.currentPage != index || pagerState.currentPageOffsetFraction != 0f) {
+                                                        scope.launch { pagerState.animateScrollToPage(index) }
+                                                    }
+                                                } else {
+                                                    tab = index
+                                                }
+                                            },
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(icon, contentDescription = label, tint = contentColor)
+                                        Text(label, style = MaterialTheme.typography.labelSmall, color = contentColor)
+                                    }
+                                }
                             }
                         }
                     }
