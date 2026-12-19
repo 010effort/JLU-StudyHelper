@@ -232,7 +232,9 @@ data class SettingsData(
     val autoHideBottomBar: Boolean = true, // 点击内容区域时动态隐藏底部导航栏
     val themeColor: String = "blue", // 主题色预设：blue / green / purple / orange / pink
     val overlayReminder: Boolean = true, // 优先用悬浮窗提醒（无权限时回退系统通知）
-    val silentNotifications: Boolean = false // 静音所有通知：提醒仍显示但不响铃、不震动
+    val silentNotifications: Boolean = false, // 静音所有通知：提醒仍显示但不响铃、不震动
+    val sportsClubId: String = "", // 体育场馆预约 URL 参数 clubId
+    val sportsUserId: String = "" // 体育场馆预约 URL 参数 userId
 )
 
 @Serializable

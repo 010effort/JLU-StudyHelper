@@ -11,7 +11,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -59,7 +61,7 @@ import java.time.LocalDate
 @Composable
 fun CampusScreen(vm: MainViewModel) {
     var tab by rememberSaveable { mutableStateOf(0) }
-    val titles = listOf("空闲教室", "教材", "教材评价", "教师评教", "图书馆", "智慧学工")
+    val titles = listOf("空闲教室", "教材", "教材评价", "教师评教", "图书馆", "智慧学工", "体育场馆")
     Column(Modifier.fillMaxSize()) {
         ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
             titles.forEachIndexed { i, t ->
@@ -72,15 +74,84 @@ fun CampusScreen(vm: MainViewModel) {
             2 -> TextbookEvalTab(vm)
             3 -> TeachingEvalTab(vm)
             4 -> BrowserWebTab(vm, "图书馆预约", "https://libseat.jlu.edu.cn/")
-            else -> BrowserWebTab(vm, "智慧学工", "https://zhxg.jlu.edu.cn/mstudent/home/appcenter")
+            5 -> BrowserWebTab(vm, "智慧学工", "https://zhxg.jlu.edu.cn/mstudent/home/appcenter")
+            else -> SportsVenueTab(vm)
         }
     }
 }
 
-/** 通用内嵌浏览器页面：直接展示学校网站（图书馆预约 / 智慧学工），支持刷新、返回首页与网页内后退。 */
+private fun sportsVenueUrl(clubId: String, userId: String): String =
+    "https://ss.jlu.edu.cn/easyserpApp/index.html#/branch?clubId=${Uri.encode(clubId.trim())}&userId=${Uri.encode(userId.trim())}"
+
+/** 体育场馆预约：clubId 与 userId 需使用场馆入口提供的值，可在此修改并保存。 */
+@Composable
+private fun SportsVenueTab(vm: MainViewModel) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val initialClub = settings.sportsClubId.trim()
+    val initialUser = settings.sportsUserId.trim()
+    var clubId by rememberSaveable { mutableStateOf(initialClub) }
+    var userId by rememberSaveable { mutableStateOf(initialUser) }
+    var loadedUrl by rememberSaveable {
+        mutableStateOf(if (initialClub.isNotBlank() && initialUser.isNotBlank()) sportsVenueUrl(initialClub, initialUser) else "")
+    }
+    var editing by rememberSaveable { mutableStateOf(loadedUrl.isBlank()) }
+
+    fun applyParams() {
+        val c = clubId.trim()
+        val u = userId.trim()
+        if (c.isBlank() || u.isBlank()) return
+        vm.updateSettings { it.copy(sportsClubId = c, sportsUserId = u) }
+        clubId = c
+        userId = u
+        loadedUrl = sportsVenueUrl(c, u)
+        editing = false
+    }
+
+    if (loadedUrl.isBlank()) {
+        Box(Modifier.fillMaxSize().padding(14.dp), contentAlignment = Alignment.Center) {
+            if (!editing) {
+                OutlinedButton(onClick = { editing = true }) { Text("填写场馆参数") }
+            }
+        }
+    } else {
+        BrowserWebTab(vm, "体育场馆预约", loadedUrl, onEditParams = { editing = true })
+    }
+    if (editing) {
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text("场馆参数") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = clubId,
+                        onValueChange = { clubId = it.trim() },
+                        label = { Text("clubId") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = userId,
+                        onValueChange = { userId = it.trim() },
+                        label = { Text("userId") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(enabled = clubId.isNotBlank() && userId.isNotBlank(), onClick = { applyParams() }) { Text("打开") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editing = false }) { Text("取消") }
+            }
+        )
+    }
+}
+
+/** 通用内嵌浏览器页面：直接展示学校网站（图书馆预约 / 智慧学工 / 体育场馆），支持刷新、返回首页与网页内后退。 */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun BrowserWebTab(vm: MainViewModel, title: String, url: String) {
+private fun BrowserWebTab(vm: MainViewModel, title: String, url: String, onEditParams: (() -> Unit)? = null) {
     val context = LocalContext.current
     var progress by remember { mutableStateOf(0) }
     var canGoBack by remember { mutableStateOf(false) }
@@ -132,6 +203,9 @@ private fun BrowserWebTab(vm: MainViewModel, title: String, url: String) {
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             if (progress in 1..99) {
                 Text("$progress%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (onEditParams != null) {
+                OutlinedButton(onClick = onEditParams) { Text("参数") }
             }
             OutlinedButton(onClick = { webView.reload() }) { Text("刷新") }
             OutlinedButton(onClick = { webView.loadUrl(url) }) { Text("首页") }
