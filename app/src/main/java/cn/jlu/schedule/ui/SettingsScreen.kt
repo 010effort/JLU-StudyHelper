@@ -129,7 +129,12 @@ fun SettingsScreen(vm: MainViewModel, onOpenLogin: () -> Unit) {
                 Column(Modifier.weight(1f)) {
                     Text(acc?.displayName ?: "未登录", style = MaterialTheme.typography.titleMedium)
                     if (acc != null) {
-                        Text(acc.loginName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val meta = listOfNotNull(
+                            acc.studentNo.takeIf { it.isNotBlank() }?.let { "学号 $it" },
+                            acc.college.takeIf { it.isNotBlank() },
+                            acc.grade.takeIf { it.isNotBlank() }
+                        ).joinToString(" · ")
+                        Text(meta.ifBlank { acc.loginName }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 Button(onClick = onOpenLogin) { Text(if (acc == null) "登录教务" else "重新登录") }

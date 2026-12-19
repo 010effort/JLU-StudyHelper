@@ -10,6 +10,7 @@ import cn.jlu.schedule.data.GradeRecord
 import cn.jlu.schedule.data.Meeting
 import cn.jlu.schedule.data.ScheduleAdjust
 import cn.jlu.schedule.data.Semester
+import cn.jlu.schedule.data.SettingsData
 import cn.jlu.schedule.data.UserData
 import cn.jlu.schedule.domain.AcademicLogic
 import cn.jlu.schedule.domain.GpaLogic
@@ -496,6 +497,50 @@ class LogicTest {
         assertEquals("李四", tasks[1].teacher)
     }
 
+    @Test fun gradeYearFromStudentInfo() {
+        assertEquals(2023, AcademicLogic.gradeYearFromText("2023级"))
+        assertEquals(2024, AcademicLogic.gradeYearFromText("2024"))
+        assertEquals(2023, AcademicLogic.gradeYearFromText("大三", "2025-2026-1"))
+        assertEquals(2024, AcademicLogic.gradeYearFromText("大二", "2025-2026-2"))
+        assertNull(AcademicLogic.gradeYearFromText(""))
+        // 降级后以「现在年级」为准：学号 2023 级，现在年级 2024 级，2026-2027-1 → 第5学期，下一学期第6学期
+        val term = "2026-2027-1"
+        val byGrade = AcademicLogic.gradeYearFromText("2024级")!!
+        assertEquals(5, AcademicLogic.semesterIndex(term, byGrade))
+        assertEquals(6, AcademicLogic.semesterIndex(term, byGrade)!! + 1)
+        assertEquals(2023, AcademicLogic.enrollYearFromStudentId("21230415"))
+    }
+
+    @Test fun collegeOfficialSiteMapping() {
+        assertEquals("https://csw.jlu.edu.cn/", cn.jlu.schedule.data.collegeSiteUrl("软件学院"))
+        assertEquals("https://ccst.jlu.edu.cn/", cn.jlu.schedule.data.collegeSiteUrl("计算机学院"))
+        assertEquals("https://sg.jlu.edu.cn/", cn.jlu.schedule.data.collegeSiteUrl("吉林大学商学与管理学院"))
+        assertNull(cn.jlu.schedule.data.collegeSiteUrl("不存在的学院"))
+        val src = cn.jlu.schedule.data.collegeNoticeSource("软件学院")
+        assertNotNull(src)
+        assertEquals("学院", src!!.category)
+        assertEquals("https://csw.jlu.edu.cn/", src.listUrl)
+    }
+
+    @Test fun widgetTodayItemsCombineCoursesExamAndEvents() {
+        val u = Fixtures.userData().copy(
+            events = listOf(
+                cn.jlu.schedule.data.ScheduleEvent(
+                    "ev1", Fixtures.SEM_ID, "社团活动", "2026-09-07", "12:00", "13:00", "活动中心", ""
+                )
+            )
+        )
+        val monday = LocalDate.of(2026, 9, 7)
+        val items = cn.jlu.schedule.widget.ScheduleWidgetData.todayItems(u, SettingsData(), monday)
+        assertTrue(items.any { it.title == "高等数学" })
+        assertTrue(items.any { it.title == "大学物理" })
+        assertTrue(items.any { it.title.contains("社团活动") })
+        val thursday = cn.jlu.schedule.widget.ScheduleWidgetData.todayItems(u, SettingsData(), LocalDate.of(2026, 9, 10))
+        assertTrue(thursday.any { it.title.contains("离散数学") && it.title.contains("考试") })
+        val emptyDay = cn.jlu.schedule.widget.ScheduleWidgetData.todayItems(u, SettingsData(), LocalDate.of(2026, 9, 13))
+        assertTrue(emptyDay.isEmpty())
+    }
+
     @Test fun oaSearchListResolvesRelativeHref() {
         val html = """
             <DIV class="li rel"><I></I>
@@ -514,7 +559,7 @@ class LogicTest {
     }
 
     @Test fun storageCompaction() {
-        val notices = (1..250).map { i ->
+        val notices = (1..550).map { i ->
             cn.jlu.schedule.data.Notice(
                 id = "n$i", source = "s", category = "c", title = "t$i", url = "https://example.com/$i",
                 publishedAt = "2026-12-01", contentHtml = "<p>x</p>".repeat(50), fetchedAt = i.toLong()
@@ -522,7 +567,7 @@ class LogicTest {
         }
         val data = UserData(
             notices = notices,
-            historicalNotices = (1..120).map { i ->
+            historicalNotices = (1..220).map { i ->
                 cn.jlu.schedule.data.Notice(
                     id = "h$i", source = "s", category = "c", title = "h$i", url = "https://example.com/h/$i",
                     publishedAt = "2026-01-01", contentHtml = "<p>h</p>", fetchedAt = 0L
@@ -533,14 +578,14 @@ class LogicTest {
             hiddenCourseIds = (1..600).map { "c$it" }
         )
         val compact = cn.jlu.schedule.data.compactUserDataForStorage(data)
-        assertEquals(200, compact.notices.size)
-        assertEquals(20, compact.notices.count { it.contentHtml.isNotEmpty() })
-        assertEquals(100, compact.historicalNotices.size)
+        assertEquals(500, compact.notices.size)
+        assertEquals(50, compact.notices.count { it.contentHtml.isNotEmpty() })
+        assertEquals(200, compact.historicalNotices.size)
         assertTrue(compact.historicalNotices.all { it.contentHtml.isEmpty() })
         assertTrue(compact.classroomResults.isEmpty())
         assertEquals(20, compact.evalLogs.size)
         assertEquals(500, compact.hiddenCourseIds.size)
-        assertEquals(200, compact.notices.map { it.url }.distinct().size)
+        assertEquals(500, compact.notices.map { it.url }.distinct().size)
     }
 
     private fun cn.jlu.schedule.data.UserData.settingsForTest() = cn.jlu.schedule.data.defaultPeriodTimes()

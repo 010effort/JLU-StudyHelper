@@ -18,6 +18,15 @@ class SessionExpiredException(message: String = "教务会话已过期，请重�
 
 data class ScheduleFetchResult(val term: String, val courses: List<CourseSection>)
 
+/** 学生基本信息（来自教务「学生基本信息」页面：姓名、学号、现在年级、学院、专业）。 */
+data class StudentProfile(
+    val name: String = "",
+    val studentId: String = "",
+    val grade: String = "",
+    val college: String = "",
+    val major: String = ""
+)
+
 /**
  * 吉大教务（iedu.jlu.edu.cn 金智 EMAP）原生 HTTP 客户端。
  * 接口路径、参数与字段映射参考：
@@ -49,6 +58,7 @@ class JwNativeClient(private val cas: CasClient) {
     private val kxjas = AppRef("$base/jwapp/sys/kxjas/*default/index.do")
     private val xywccx = AppRef("$base/jwapp/sys/xywccx/*default/index.do")
     private val xsfacx = AppRef("$base/jwapp/sys/xsfacx/*default/index.do")
+    private val xsjbxxgl = AppRef("$base/jwapp/sys/xsjbxxgl/*default/index.do")
     private val jcgl = AppRef("$base/jwapp/sys/jcgl/*default/index.do")
 
     // ---------------- 会话与应用上下文 ----------------
@@ -294,32 +304,92 @@ class JwNativeClient(private val cas: CasClient) {
 
     // ---------------- 学期 / 课表 ----------------
 
-    /** 读取教务个人信息：姓名（教务页面右上角显示名）与学号。 */
-    suspend fun fetchStudentProfile(): Pair<String, String> {
-        var xm = ""
+    /** 读取教务「学生基本信息」：姓名、学号、现在年级、学院、专业（不再读取页面右上角）。 */
+    suspend fun fetchStudentProfile(): StudentProfile {
+        var name = ""
         var xh = ""
-        runCatching {
-            val d = postFormSuspend(
-                xywccx, "/jwapp/sys/xywccx/modules/xywccx/cxxsjbxx.do",
-                listOf("pageSize" to "10", "pageNumber" to "1")
-            )
-            val row = rows(d, "cxxsjbxx").firstOrNull() ?: firstRows(d).firstOrNull()
-            if (row != null) {
-                xm = row.str("XM")
-                xh = row.str("XH")
+        var grade = ""
+        var college = ""
+        var major = ""
+
+        fun hasChinese(s: String): Boolean = s.any { it in '\u4e00'..'\u9fff' }
+
+        fun mergeRow(row: JsonObject?) {
+            if (row == null) return
+            rememberStudentId(row)
+            if (name.isBlank()) name = row.str("XM", "XSXM")
+            if (xh.isBlank()) xh = row.str("XH")
+            if (grade.isBlank()) {
+                grade = row.str(
+                    "XZNJ_DISPLAY", "XZNJMC", "XZNJ", "XJNJ_DISPLAY", "XJNJ",
+                    "NJMC", "NJDM_DISPLAY", "NJDM", "SZNJ_DISPLAY", "SZNJ", "现在年级", "所处年级"
+                )
             }
-        }
-        if (xm.isBlank()) {
-            runCatching {
-                val d = postFormSuspend(xsfacx, "/jwapp/sys/xsfacx/modules/pyfacxepg/grpyfacx.do", emptyList())
-                val row = rows(d, "grpyfacx").firstOrNull() ?: firstRows(d).firstOrNull()
-                if (row != null) {
-                    xm = row.str("XM")
-                    if (xh.isBlank()) xh = row.str("XH")
+            if (college.isBlank()) {
+                // 优先显示值字段；YXDM/YXMC 只有包含中文时才当作学院名称（避免拿到数字代码）
+                val candidates = listOf("YXDM_DISPLAY", "YXMC", "DWMC", "YXBMC", "XYMC", "YXDM", "学院")
+                for (key in candidates) {
+                    val v = row.str(key)
+                    if (v.isNotBlank() && (key.contains("DISPLAY") || key.contains("MC") || hasChinese(v))) {
+                        college = v
+                        break
+                    }
+                }
+            }
+            if (major.isBlank()) {
+                val candidates = listOf("ZYDM_DISPLAY", "ZYMC", "ZYBMC", "ZYDM", "专业")
+                for (key in candidates) {
+                    val v = row.str(key)
+                    if (v.isNotBlank() && (key.contains("DISPLAY") || key.contains("MC") || hasChinese(v))) {
+                        major = v
+                        break
+                    }
                 }
             }
         }
-        return xm.trim() to xh.trim()
+
+        // ① 学生基本信息页面（xsjbxxgl/cxxsjbxxlb.do）
+        runCatching {
+            val d = postFormSuspend(
+                xsjbxxgl,
+                "/jwapp/sys/xsjbxxgl/modules/xsjbxx/cxxsjbxxlb.do",
+                listOf("pageSize" to "10", "pageNumber" to "1")
+            )
+            val row = rows(d, "cxxsjbxxlb").firstOrNull()
+                ?: rows(d, "cxxsjbxx").firstOrNull()
+                ?: firstRows(d).firstOrNull()
+            mergeRow(row)
+        }
+        // ② 学业完成应用的学生信息（xywccx/cxxsjbxx.do）
+        if (name.isBlank() || xh.isBlank() || grade.isBlank() || college.isBlank() || major.isBlank()) {
+            runCatching {
+                val d = postFormSuspend(
+                    xywccx, "/jwapp/sys/xywccx/modules/xywccx/cxxsjbxx.do",
+                    listOf("pageSize" to "10", "pageNumber" to "1")
+                )
+                val row = rows(d, "cxxsjbxx").firstOrNull() ?: firstRows(d).firstOrNull()
+                mergeRow(row)
+            }
+        }
+        // ③ 个人培养方案信息兜底（仅补姓名、学号）
+        if (name.isBlank() || xh.isBlank()) {
+            runCatching {
+                val d = postFormSuspend(xsfacx, "/jwapp/sys/xsfacx/modules/pyfacxepg/grpyfacx.do", emptyList())
+                val row = rows(d, "grpyfacx").firstOrNull() ?: firstRows(d).firstOrNull()
+                mergeRow(row)
+            }
+        }
+        if (xh.isNotBlank()) lastStudentId = xh
+        val normalizedGrade = grade.trim().let { g ->
+            if (g.matches(Regex("\\d{4}"))) "${g}级" else g
+        }
+        return StudentProfile(
+            name = name.trim(),
+            studentId = xh.trim(),
+            grade = normalizedGrade,
+            college = college.trim(),
+            major = major.trim()
+        )
     }
 
     /** 读取当前学期代码；失败返回 null。 */

@@ -198,13 +198,16 @@ fun NextTermPlanScreen(vm: MainViewModel) {
         }
         return
     }
-    // 入学年份：学号第3、4位（考试/成绩/学业完成接口返回的学号，登录账号兜底）
-    val enrollYear = remember(user.studentId, user.account) {
-        AcademicLogic.enrollYearFromStudentId(
+    // 当前年级优先取「学生基本信息-现在年级」（避免学号入学年份与降级后实际年级不一致），缺失时回退学号第3、4位
+    val currentTermCode = user.currentSemesterId.ifBlank { user.exams.firstOrNull()?.semesterId.orEmpty() }
+    val gradeYear = remember(user.account?.grade, currentTermCode) {
+        AcademicLogic.gradeYearFromText(user.account?.grade.orEmpty(), currentTermCode)
+    }
+    val enrollYear = remember(gradeYear, user.studentId, user.account) {
+        gradeYear ?: AcademicLogic.enrollYearFromStudentId(
             user.studentId.ifBlank { user.account?.studentNo.orEmpty() }.ifBlank { user.account?.loginName.orEmpty() }
         )
     }
-    val currentTermCode = user.currentSemesterId.ifBlank { user.exams.firstOrNull()?.semesterId.orEmpty() }
     val currentIdx = remember(currentTermCode, enrollYear) {
         enrollYear?.let { AcademicLogic.semesterIndex(currentTermCode, it) }
     }

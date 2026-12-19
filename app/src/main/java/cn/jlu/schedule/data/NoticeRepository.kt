@@ -21,6 +21,82 @@ data class NoticeDetail(
     val attachments: List<String>
 )
 
+/** 吉林大学各学院官网（用于按学生基本信息中的学院动态增加通知来源，数据来自 jlu.edu.cn 院系设置）。 */
+private val COLLEGE_SITES: Map<String, String> = mapOf(
+    "哲学社会学院" to "https://zsy.jlu.edu.cn/",
+    "文学院" to "https://wxy.jlu.edu.cn/",
+    "考古学院" to "https://kgxy.jlu.edu.cn/",
+    "历史文化学院" to "https://hac.jlu.edu.cn/",
+    "外国语言文化学院" to "https://sflc.jlu.edu.cn/",
+    "艺术学院" to "https://art.jlu.edu.cn/",
+    "体育学院" to "https://pe.jlu.edu.cn/",
+    "经济学院" to "https://jjxy.jlu.edu.cn/",
+    "法学院" to "https://law.jlu.edu.cn/",
+    "行政学院" to "https://adm.jlu.edu.cn/",
+    "商学与管理学院" to "https://sg.jlu.edu.cn/",
+    "商学院" to "https://sg.jlu.edu.cn/",
+    "管理学院" to "https://sg.jlu.edu.cn/",
+    "马克思主义学院" to "https://marx.jlu.edu.cn/",
+    "东北亚学院" to "https://nasa.jlu.edu.cn/",
+    "东北亚研究院" to "https://nasa.jlu.edu.cn/",
+    "公共外交学院" to "https://sipa.jlu.edu.cn/",
+    "数学学院" to "https://math.jlu.edu.cn/",
+    "物理学院" to "https://phy.jlu.edu.cn/",
+    "化学学院" to "https://chem.jlu.edu.cn/",
+    "生命科学学院" to "https://life.jlu.edu.cn/",
+    "机械与航空航天工程学院" to "https://mae.jlu.edu.cn/",
+    "汽车工程学院" to "https://auto.jlu.edu.cn/",
+    "材料科学与工程学院" to "https://dmse.jlu.edu.cn/",
+    "交通学院" to "https://jt.jlu.edu.cn/",
+    "生物与农业工程学院" to "https://cbae.jlu.edu.cn/",
+    "仿生科学与工程学院" to "https://cbae.jlu.edu.cn/",
+    "卓越工程师学院" to "https://ees.jlu.edu.cn/",
+    "电子科学与工程学院" to "https://ee.jlu.edu.cn/",
+    "集成电路学院" to "https://ee.jlu.edu.cn/",
+    "通信工程学院" to "https://dce.jlu.edu.cn/",
+    "计算机科学与技术学院" to "https://ccst.jlu.edu.cn/",
+    "计算机学院" to "https://ccst.jlu.edu.cn/",
+    "软件学院" to "https://csw.jlu.edu.cn/",
+    "地球科学学院" to "https://geo.jlu.edu.cn/",
+    "地球探测科学与技术学院" to "https://gest.jlu.edu.cn/",
+    "建设工程学院" to "https://const.jlu.edu.cn/",
+    "新能源与环境学院" to "https://cer.jlu.edu.cn/",
+    "仪器科学与电气工程学院" to "https://ciee.jlu.edu.cn/",
+    "基础医学院" to "https://medicine.jlu.edu.cn/",
+    "公共卫生学院" to "https://sph.jlu.edu.cn/",
+    "药学院" to "https://yxy.jlu.edu.cn/",
+    "护理学院" to "https://hlxy.jlu.edu.cn/",
+    "白求恩第一临床医学院" to "https://www.jdyy.cn/",
+    "白求恩第二临床医学院" to "https://www.jdey.com.cn/",
+    "白求恩第三临床医学院" to "https://www.zrlyyy.com/index.html",
+    "白求恩口腔医学院" to "https://jdkq.jlu.edu.cn/",
+    "口腔医学院" to "https://jdkq.jlu.edu.cn/",
+    "动物医学学院" to "https://dwyx.jlu.edu.cn/",
+    "植物科学学院" to "https://zky.jlu.edu.cn/",
+    "动物科学学院" to "https://dwkx.jlu.edu.cn/",
+    "食品科学与工程学院" to "https://spxy.jlu.edu.cn/",
+    "人工智能学院" to "https://sai.jlu.edu.cn/",
+    "国际教育学院" to "http://cie.jlu.edu.cn/",
+    "国际语言学院" to "http://gjyyxy.jlu.edu.cn/",
+    "预科教育学院" to "https://ykjy.jlu.edu.cn/"
+)
+
+fun collegeSiteUrl(college: String): String? {
+    val raw = college.trim()
+    if (raw.isEmpty()) return null
+    val normalized = raw.replace("吉林大学", "").trim()
+    COLLEGE_SITES[raw]?.let { return it }
+    COLLEGE_SITES[normalized]?.let { return it }
+    val compact = normalized.replace("、", "").replace(" ", "")
+    return COLLEGE_SITES.entries.firstOrNull { (k, _) -> compact.contains(k) }?.value
+}
+
+fun collegeNoticeSource(college: String): NoticeSource? {
+    val url = collegeSiteUrl(college) ?: return null
+    val name = college.trim().replace("吉林大学", "").ifBlank { "学院" }
+    return NoticeSource("college", name, "学院", url)
+}
+
 class NoticeRepository {
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -36,9 +112,14 @@ class NoticeRepository {
         NoticeSource("oa", OaNoticeParser.SOURCE_NAME, OaNoticeParser.CATEGORY, OaNoticeParser.LIST_URL)
     )
 
-    suspend fun fetchAll(): List<Notice> = withContext(Dispatchers.IO) {
+    suspend fun fetchAll(college: String = ""): List<Notice> = withContext(Dispatchers.IO) {
         val out = ArrayList<Notice>()
-        sources.forEach { source ->
+        val active = LinkedHashMap<String, NoticeSource>()
+        val dynamic = collegeNoticeSource(college)
+        // 学院官网来源优先（列表页结构兼容时即可抓到学院通知），其余通用来源随后按 URL 去重
+        if (dynamic != null) active[dynamic.listUrl] = dynamic
+        sources.forEach { active.putIfAbsent(it.listUrl, it) }
+        active.values.forEach { source ->
             val list = runCatching { fetchList(source) }.getOrDefault(emptyList())
             out.addAll(list)
         }

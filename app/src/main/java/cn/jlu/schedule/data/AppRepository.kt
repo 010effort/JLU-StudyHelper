@@ -161,6 +161,7 @@ class AppRepository private constructor(app: Application) {
         _user.value = next
         persistUser(next)
         runCatching { ReminderScheduler.scheduleNext(appContext, next, _settings.value) }
+        runCatching { cn.jlu.schedule.widget.ScheduleWidgetProvider.updateAll(appContext) }
         return next
     }
 
@@ -169,6 +170,7 @@ class AppRepository private constructor(app: Application) {
         _settings.value = next
         persistSettings(next)
         runCatching { ReminderScheduler.scheduleNext(appContext, _user.value, next) }
+        runCatching { cn.jlu.schedule.widget.ScheduleWidgetProvider.updateAll(appContext) }
     }
 
     fun logout() {
@@ -210,10 +212,10 @@ internal fun compactUserDataForStorage(data: UserData): UserData {
     val notices = data.notices
         .distinctBy { it.url.ifBlank { it.id } }
         .sortedWith(compareByDescending<Notice> { it.isPinned }.thenByDescending { it.publishedAt })
-        .take(200)
+        .take(500)
     val keepHtmlIds = notices
         .sortedWith(compareByDescending<Notice> { it.fetchedAt }.thenByDescending { it.publishedAt })
-        .take(20)
+        .take(50)
         .map { it.id }
         .toSet()
     val compactNotices = notices.map { n ->
@@ -224,7 +226,7 @@ internal fun compactUserDataForStorage(data: UserData): UserData {
         notices = compactNotices,
         historicalNotices = data.historicalNotices
             .distinctBy { it.url.ifBlank { it.id } }
-            .take(100)
+            .take(200)
             .map { it.copy(contentHtml = "") },
         classroomResults = emptyList(),
         evalLogs = data.evalLogs.takeLast(20),

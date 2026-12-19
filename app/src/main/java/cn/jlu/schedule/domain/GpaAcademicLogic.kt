@@ -145,6 +145,19 @@ object AcademicLogic {
         return year.takeIf { it in 1990..2100 }
     }
 
+    /** 从「学生基本信息-现在年级」解析年级年份（如 2023级/2023 → 2023；大一~大五结合当前学期学年推算）。 */
+    fun gradeYearFromText(text: String, currentTermCode: String = ""): Int? {
+        val s = text.trim()
+        if (s.isEmpty()) return null
+        Regex("(19|20)\\d{2}").find(s)?.let { return it.value.toIntOrNull() }
+        val gradeNo = listOf("大一" to 1, "大二" to 2, "大三" to 3, "大四" to 4, "大五" to 5)
+            .firstOrNull { s.contains(it.first) }?.second
+            ?: Regex("^([1-5])年级?$").find(s)?.groupValues?.get(1)?.toIntOrNull()
+            ?: return null
+        val startYear = Regex("(\\d{4})-\\d{4}").find(currentTermCode)?.groupValues?.get(1)?.toIntOrNull() ?: return null
+        return startYear - (gradeNo - 1)
+    }
+
     /** 学期码（2026-2027-1）→ 入学以来第几学期（第 1 学期 = 入学当年秋季）。 */
     fun semesterIndex(termCode: String, enrollYear: Int): Int? {
         val m = Regex("(\\d{4})-(\\d{4})-(\\d)").find(termCode) ?: return null

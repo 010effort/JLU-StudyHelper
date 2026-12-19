@@ -220,13 +220,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             cas.syncJarToWebView()
             JwWebBridge.fetcher?.invalidate()
             val loginName = cas.normalizeUsername(username)
-            // 显示名取教务右上角（个人信息 XM），失败时退回登录账号
+            // 姓名/学号/学院/现在年级来自「学生基本信息」
             val profile = runCatching { jw.fetchStudentProfile() }.getOrNull()
-            val realName = profile?.first.orEmpty().ifBlank { loginName }
-            val studentNo = profile?.second.orEmpty()
+            val realName = profile?.name.orEmpty().ifBlank { loginName }
+            val studentNo = profile?.studentId.orEmpty()
             repo.updateUser { u ->
                 u.copy(
-                    account = Account(loginName, loginName, realName, studentNo, ""),
+                    account = Account(
+                        loginName, loginName, realName, studentNo, "",
+                        college = profile?.college.orEmpty().ifBlank { u.account?.college.orEmpty() },
+                        grade = profile?.grade.orEmpty().ifBlank { u.account?.grade.orEmpty() },
+                        major = profile?.major.orEmpty().ifBlank { u.account?.major.orEmpty() }
+                    ),
                     studentId = studentNo.ifBlank { u.studentId }
                 )
             }
@@ -245,14 +250,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val ok = imported > 0 || cas.verifyPortalSession()
             JwWebBridge.fetcher?.invalidate()
             val rawName = usernameRaw.trim().let { if (it.isBlank()) "扫码用户" else cas.normalizeUsername(it) }
-            // 显示名取教务右上角（个人信息 XM），扫码无法拿到账号时用学号作为登录名
+            // 姓名/学号/学院/现在年级来自「学生基本信息」；扫码无法拿到账号时用学号作为登录名
             val profile = runCatching { jw.fetchStudentProfile() }.getOrNull()
-            val realName = profile?.first.orEmpty().ifBlank { rawName }
-            val studentNo = profile?.second.orEmpty()
+            val realName = profile?.name.orEmpty().ifBlank { rawName }
+            val studentNo = profile?.studentId.orEmpty()
             val loginName = if (rawName == "扫码用户" && studentNo.isNotBlank()) studentNo else rawName
             repo.updateUser { u ->
                 u.copy(
-                    account = Account(loginName, loginName, realName, studentNo, ""),
+                    account = Account(
+                        loginName, loginName, realName, studentNo, "",
+                        college = profile?.college.orEmpty().ifBlank { u.account?.college.orEmpty() },
+                        grade = profile?.grade.orEmpty().ifBlank { u.account?.grade.orEmpty() },
+                        major = profile?.major.orEmpty().ifBlank { u.account?.major.orEmpty() }
+                    ),
                     studentId = studentNo.ifBlank { u.studentId }
                 )
             }
@@ -301,20 +311,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _syncing.value = false
                 return@launch
             }
-            // 刷新教务右上角姓名与学号
-            runCatching { jw.fetchStudentProfile() }.getOrNull()?.let { pair ->
-                val xm = pair.first
-                val xh = pair.second
-                if (xm.isNotBlank() || xh.isNotBlank()) {
+            // 刷新「学生基本信息」中的姓名、学号、学院、现在年级
+            runCatching { jw.fetchStudentProfile() }.getOrNull()?.let { profile ->
+                if (profile.name.isNotBlank() || profile.studentId.isNotBlank() ||
+                    profile.college.isNotBlank() || profile.grade.isNotBlank()
+                ) {
                     repo.updateUser { u ->
                         u.copy(
                             account = u.account?.let { acc ->
                                 acc.copy(
-                                    displayName = xm.ifBlank { acc.displayName },
-                                    studentNo = xh.ifBlank { acc.studentNo }
+                                    displayName = profile.name.ifBlank { acc.displayName },
+                                    studentNo = profile.studentId.ifBlank { acc.studentNo },
+                                    college = profile.college.ifBlank { acc.college },
+                                    grade = profile.grade.ifBlank { acc.grade },
+                                    major = profile.major.ifBlank { acc.major }
                                 )
                             },
-                            studentId = xh.ifBlank { u.studentId }
+                            studentId = profile.studentId.ifBlank { u.studentId }
                         )
                     }
                 }
@@ -655,7 +668,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_noticeLoading.value) return
         viewModelScope.launch {
             _noticeLoading.value = true
-            val fetched = noticeRepo.fetchAll()
+            val fetched = noticeRepo.fetchAll(repo.user.value.account?.college.orEmpty())
             if (fetched.isNotEmpty()) {
                 repo.updateUser { u ->
                     val old = u.notices
@@ -664,7 +677,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         val prev = oldByUrl[n.url]
                         if (prev != null) n.copy(isRead = prev.isRead, isPinned = prev.isPinned || n.isPinned, contentHtml = prev.contentHtml, attachments = prev.attachments.ifEmpty { n.attachments }) else n
                     }
-                    val combined = mergedReal.distinctBy { it.url }.sortedWith(compareByDescending<Notice> { it.isPinned }.thenByDescending { it.publishedAt }).take(200)
+                    val combined = mergedReal.distinctBy { it.url }.sortedWith(compareByDescending<Notice> { it.isPinned }.thenByDescending { it.publishedAt }).take(500)
                     u.copy(notices = combined, noticeFetchedAt = System.currentTimeMillis())
                 }
                 _message.value = "通知已更新"
@@ -695,7 +708,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     repo.updateUser { u ->
                         val merged = (res.first + u.historicalNotices)
                             .distinctBy { it.url.ifBlank { it.id } }
-                            .take(100)
+                            .take(200)
                         u.copy(historicalNotices = merged)
                     }
                     _message.value = "已找到更多历史通知"

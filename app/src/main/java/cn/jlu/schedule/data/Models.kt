@@ -8,7 +8,10 @@ data class Account(
     val loginName: String,
     val displayName: String,
     val studentNo: String = "",
-    val roleId: String = ""
+    val roleId: String = "",
+    val college: String = "",   // 学院（学生基本信息）
+    val grade: String = "",     // 现在年级（学生基本信息，如 2023级）
+    val major: String = ""      // 专业（学生基本信息）
 )
 
 @Serializable
