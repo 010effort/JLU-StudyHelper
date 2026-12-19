@@ -499,7 +499,22 @@ fun SettingsScreen(vm: MainViewModel, onOpenLogin: () -> Unit) {
                 }
             )
             Spacer(Modifier.height(2.dp))
-            Text("非学校官方应用，数据以教务系统为准。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            Text("数据声明", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "所有数据均加密存储于本地，本应用无在线服务器，不上传任何用户数据。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
+            Text("免责声明", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "本应用为非学校官方工具，仅供个人学习与生活使用。课表、考试、成绩、学业、通知、教材等信息均来源于学校相关网站，仅供参考，最终以学校教务系统及相关部门发布为准；使用本应用产生的任何后果由用户自行承担。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
         Spacer(Modifier.height(20.dp))
     }
