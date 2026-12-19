@@ -83,11 +83,11 @@ fun CampusScreen(vm: MainViewModel) {
 private fun sportsVenueUrl(clubId: String, userId: String): String =
     "https://ss.jlu.edu.cn/easyserpApp/index.html#/branch?clubId=${Uri.encode(clubId.trim())}&userId=${Uri.encode(userId.trim())}"
 
-/** 体育场馆预约：clubId 与 userId 需使用场馆入口提供的值，可在此修改并保存。 */
+/** 体育场馆预约：clubId 固定为 26，userId 填写企业微信获取的码，可修改并保存。 */
 @Composable
 private fun SportsVenueTab(vm: MainViewModel) {
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val initialClub = settings.sportsClubId.trim()
+    val initialClub = settings.sportsClubId.trim().ifBlank { "26" }
     val initialUser = settings.sportsUserId.trim()
     var clubId by rememberSaveable { mutableStateOf(initialClub) }
     var userId by rememberSaveable { mutableStateOf(initialUser) }
@@ -125,14 +125,14 @@ private fun SportsVenueTab(vm: MainViewModel) {
                     OutlinedTextField(
                         value = clubId,
                         onValueChange = { clubId = it.trim() },
-                        label = { Text("clubId") },
+                        label = { Text("clubId（默认 26）") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = userId,
                         onValueChange = { userId = it.trim() },
-                        label = { Text("userId") },
+                        label = { Text("userId（企业微信获取）") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )

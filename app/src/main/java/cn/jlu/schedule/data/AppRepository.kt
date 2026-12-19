@@ -120,10 +120,12 @@ class AppRepository private constructor(app: Application) {
         val base = if (raw != null) runCatching { json.decodeFromString<SettingsData>(raw) }.getOrDefault(SettingsData()) else SettingsData()
         // 旧版本默认作息含 13/14 节，升级后统一迁移为官方 12 节作息
         val migrated = if (base.periodTimes.isEmpty() || base.periodTimes.any { it.index > 12 }) base.copy(periodTimes = defaultPeriodTimes()) else base
+        // 体育场馆预约 clubId 固定为 26，旧设置中为空时补齐默认值
+        val withSports = if (migrated.sportsClubId.isBlank()) migrated.copy(sportsClubId = "26") else migrated
         val savedAccount = prefs.getString("saved_account", base.savedAccount) ?: ""
         val encPwd = prefs.getString("saved_password_enc", "") ?: ""
         val pwd = if (encPwd.isNotEmpty()) CryptoStore.decrypt(encPwd) else base.savedPassword
-        return migrated.copy(savedAccount = savedAccount, savedPassword = pwd)
+        return withSports.copy(savedAccount = savedAccount, savedPassword = pwd)
     }
 
     private fun persistUser(data: UserData) {

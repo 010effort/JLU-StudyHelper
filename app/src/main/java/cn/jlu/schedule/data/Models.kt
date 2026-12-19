@@ -233,8 +233,8 @@ data class SettingsData(
     val themeColor: String = "blue", // 主题色预设：blue / green / purple / orange / pink
     val overlayReminder: Boolean = true, // 优先用悬浮窗提醒（无权限时回退系统通知）
     val silentNotifications: Boolean = false, // 静音所有通知：提醒仍显示但不响铃、不震动
-    val sportsClubId: String = "", // 体育场馆预约 URL 参数 clubId
-    val sportsUserId: String = "" // 体育场馆预约 URL 参数 userId
+    val sportsClubId: String = "26", // 体育场馆预约 URL 参数 clubId（固定 26）
+    val sportsUserId: String = "" // 体育场馆预约 URL 参数 userId（企业微信获取的码）
 )
 
 @Serializable
