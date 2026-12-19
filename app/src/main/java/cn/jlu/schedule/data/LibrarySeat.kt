@@ -153,26 +153,6 @@ class LibrarySeatClient(context: Context) {
         prefs.edit().remove("auth_enc").apply()
     }
 
-    /** 兼容直接粘贴 `Authorization: junyue-server ...` 请求头，也支持只粘贴 base64 部分。 */
-    fun parseManualToken(raw: String): LibraryAuth? {
-        var s = raw.trim()
-        if (s.startsWith("Authorization:", ignoreCase = true)) s = s.substringAfter(":").trim()
-        if (s.startsWith("junyue-server", ignoreCase = true)) s = s.substringAfter(" ").trim()
-        s = s.substringAfterLast(" ") // 允许粘贴 "junyue-server xxx" 中带空格的情况后再取最后一段
-        if (s.isBlank()) return null
-        return runCatching {
-            val decoded = String(Base64.decode(s, Base64.DEFAULT), Charsets.UTF_8).trim()
-            val parts = decoded.split(":", limit = 3)
-            if (parts.size < 3 || parts[0].isBlank() || parts[1].isBlank() || parts[2].isBlank()) return null
-            LibraryAuth(
-                tenantId = parts[0],
-                userId = parts[1],
-                token = runCatching { Uri.decode(parts[2]) }.getOrDefault(parts[2]),
-                displayName = ""
-            )
-        }.getOrNull()
-    }
-
     /** 对齐前端 weBtoa(encodeURI("tenantId:id:token"))，用于构造 Authorization 请求头。 */
     private fun authorization(auth: LibraryAuth): String {
         val raw = "${auth.tenantId}:${auth.userId}:${auth.token}"
@@ -230,14 +210,6 @@ class LibrarySeatClient(context: Context) {
             error(msg.ifBlank { "统一身份认证授权失败" })
         }
         LibraryAuth(tenantId, userId, token, strOf(src, "nickname", "name", "userName"))
-    }
-
-    suspend fun verifyAuth(auth: LibraryAuth): String = withContext(Dispatchers.IO) {
-        val res = apiGet("/users/${auth.userId}/detail", auth)
-        val o = res as? JSONObject ?: error("用户信息响应异常")
-        val nickname = strOf(o, "nickname", "name", "userName")
-        if (nickname.isBlank()) error(strOf(o, "message", "msg").ifBlank { "Token 无效或已过期" })
-        nickname
     }
 
     // ---------------- 场馆 / 阅览室 ----------------

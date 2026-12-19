@@ -520,6 +520,49 @@ class LogicTest {
         assertNotNull(src)
         assertEquals("学院", src!!.category)
         assertEquals("https://csw.jlu.edu.cn/", src.listUrl)
+        assertTrue(cn.jlu.schedule.data.knownCollegeNames.contains("软件学院"))
+        assertTrue(cn.jlu.schedule.data.knownCollegeNames.contains("计算机科学与技术学院"))
+        assertFalse(cn.jlu.schedule.data.knownCollegeNames.contains("计算机学院"))
+    }
+
+    @Test fun collegeNoticeListParsingSupportsRelativeLinksAndDates() {
+        val source = cn.jlu.schedule.data.NoticeSource("college", "软件学院", "学院", "https://csw.jlu.edu.cn/")
+        val homeHtml = """
+            <ul>
+              <li><span class="time">11-04</span> <a href="info/1009/8651.htm">第18届蓝桥杯大赛报名通知</a></li>
+              <li><span class="time">12-18</span> <a href="info/1009/9001.htm">软件学院关于课程调整的通知</a></li>
+            </ul>
+        """.trimIndent()
+        val homeList = cn.jlu.schedule.data.NoticeRepository.parseNoticeListHtml(
+            homeHtml, source, "https://csw.jlu.edu.cn/", LocalDate.of(2026, 12, 19)
+        )
+        assertEquals(2, homeList.size)
+        val first = homeList.first { it.url.endsWith("8651.htm") }
+        assertEquals("https://csw.jlu.edu.cn/info/1009/8651.htm", first.url)
+        assertEquals("2026-11-04", first.publishedAt)
+        assertEquals("学院", first.category)
+        assertEquals("软件学院", first.source)
+        // 当前日期 12-19，列表日期 12-18 属于当年
+        val second = homeList.first { it.url.endsWith("9001.htm") }
+        assertEquals("2026-12-18", second.publishedAt)
+        // 年初看到上一年年末的月-日日期时应回退一年
+        assertEquals(
+            "2025-12-30",
+            cn.jlu.schedule.data.NoticeRepository.parseNoticeDate("12-30", LocalDate.of(2026, 1, 5))
+        )
+
+        val listHtml = """
+            <ul>
+              <li><span class="time"> 2025-12-01</span><div class="title"><a href="../info/1009/8158.htm" title="关于申报 2025 年奖励计划的通知">关于申报 2025 年奖励计划的通知</a></div></li>
+            </ul>
+        """.trimIndent()
+        val listPage = cn.jlu.schedule.data.NoticeRepository.parseNoticeListHtml(
+            listHtml, source, "https://csw.jlu.edu.cn/index/xytz_.htm", LocalDate.of(2026, 12, 19)
+        )
+        assertEquals(1, listPage.size)
+        assertEquals("https://csw.jlu.edu.cn/info/1009/8158.htm", listPage[0].url)
+        assertEquals("2025-12-01", listPage[0].publishedAt)
+        assertTrue(listPage[0].title.contains("关于申报"))
     }
 
     @Test fun sportsVenueParamsAndUserIdParsing() {

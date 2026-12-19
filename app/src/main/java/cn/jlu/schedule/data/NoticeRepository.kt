@@ -81,6 +81,11 @@ private val COLLEGE_SITES: Map<String, String> = mapOf(
     "预科教育学院" to "https://ykjy.jlu.edu.cn/"
 )
 
+private val COLLEGE_ALIASES = setOf("商学院", "管理学院", "计算机学院", "口腔医学院", "东北亚研究院")
+
+/** 已知学院列表（用于通知页选择指定学院单独获取通知；无官网映射的学院会在获取时跳过）。 */
+val knownCollegeNames: List<String> = COLLEGE_SITES.keys.filter { it !in COLLEGE_ALIASES }
+
 fun collegeSiteUrl(college: String): String? {
     val raw = college.trim()
     if (raw.isEmpty()) return null
@@ -108,7 +113,6 @@ class NoticeRepository {
         NoticeSource("jwc", "本科生院", "教务", "https://jwc.jlu.edu.cn/zxzx/tzgg.htm"),
         NoticeSource("jlu", "吉林大学", "学校", "https://www.jlu.edu.cn/index/tzgg.htm"),
         NoticeSource("xsc", "党委学生工作部", "学工", "https://xsc.jlu.edu.cn/index/tzgg.htm"),
-        NoticeSource("csw", "软件学院", "学院", "https://csw.jlu.edu.cn/"),
         NoticeSource("oa", OaNoticeParser.SOURCE_NAME, OaNoticeParser.CATEGORY, OaNoticeParser.LIST_URL)
     )
 
@@ -126,6 +130,12 @@ class NoticeRepository {
         out
     }
 
+    /** 单独获取指定学院官网通知；学院不存在或无官网映射时返回空列表（调用方据此跳过/提示）。 */
+    suspend fun fetchCollegeNotices(college: String): List<Notice> = withContext(Dispatchers.IO) {
+        val source = collegeNoticeSource(college) ?: return@withContext emptyList()
+        runCatching { fetchList(source) }.getOrDefault(emptyList())
+    }
+
     private fun getHtml(url: String, referer: String? = null): String {
         val builder = Request.Builder().url(url).header("User-Agent", UA)
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
@@ -141,38 +151,32 @@ class NoticeRepository {
 
     private fun fetchList(source: NoticeSource): List<Notice> {
         if (source.id == "oa") return fetchOaList(source)
-        val req = Request.Builder().url(source.listUrl).header("User-Agent", UA).get().build()
-        val html = http.newCall(req).execute().use { it.body?.string().orEmpty() }
+        val html = runCatching { getHtml(source.listUrl) }.getOrNull().orEmpty()
         if (html.isBlank()) return emptyList()
-        val doc = Jsoup.parse(html, source.listUrl)
-        val dateRegex = Regex("(20\\d{2})[-/.年](\\d{1,2})[-/.月](\\d{1,2})")
-        val result = LinkedHashMap<String, Notice>()
-        val anchors = doc.select("a[href]")
-        for (a in anchors) {
-            val href = a.absUrl("href").ifBlank { a.attr("href") }
-            if (!href.startsWith("http")) continue
-            val title = a.text().trim().ifBlank { a.attr("title").trim() }
-            if (title.length < 6) continue
-            if (!(href.contains("/info/") || href.contains("/content") || href.contains("/tzgg") || href.endsWith(".htm") || href.endsWith(".html"))) continue
-            val container = a.parent()?.parent() ?: a.parent() ?: continue
-            val text = container.text()
-            val m = dateRegex.find(text) ?: continue
-            val date = "%s-%02d-%02d".format(m.groupValues[1], m.groupValues[2].toInt(), m.groupValues[3].toInt())
-            val summary = text.replace(title, "").replace(m.value, "").trim().take(120)
-            val id = "${source.id}-${href.hashCode()}"
-            result.putIfAbsent(href, Notice(
-                id = id,
-                source = source.name,
-                category = source.category,
-                title = title,
-                url = href,
-                publishedAt = date,
-                summary = summary,
-                fetchedAt = System.currentTimeMillis()
-            ))
-            if (result.size >= 25) break
+        var list = parseNoticeListHtml(html, source, source.listUrl)
+        // 学院官网首页通知通常只有 4 条且可能只有月-日，尝试自动发现「学院通知/通知公告」列表页补充
+        if (list.size < 5 && (source.category == "学院" || source.id == "college")) {
+            val doc = Jsoup.parse(html, source.listUrl)
+            val candidates = doc.select("a[href]").mapNotNull { a ->
+                val href = a.absUrl("href").ifBlank { a.attr("href") }
+                if (!href.startsWith("http") || href == source.listUrl) return@mapNotNull null
+                val lower = href.lowercase()
+                if (lower.contains("xytz") || lower.contains("tzgg") || lower.contains("jbtz") ||
+                    lower.contains("xbtz") || lower.contains("ybtz") || lower.contains("gonggao") ||
+                    lower.contains("/notice")
+                ) href else null
+            }.distinct().take(3)
+            for (candidate in candidates) {
+                val listHtml = runCatching { getHtml(candidate, source.listUrl) }.getOrNull().orEmpty()
+                if (listHtml.isBlank()) continue
+                val parsed = parseNoticeListHtml(listHtml, source, candidate)
+                if (parsed.isNotEmpty()) {
+                    list = parsed
+                    break
+                }
+            }
         }
-        return result.values.sortedByDescending { it.publishedAt }
+        return list
     }
 
     /** 使用 OA 站内搜索（searchnr/searchlx/searchDate）搜索历史通知，支持分页继续搜索。 */
@@ -232,5 +236,90 @@ class NoticeRepository {
 
     companion object {
         const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+        private val fullDateRegex = Regex("(20\\d{2})[-/.年](\\d{1,2})[-/.月](\\d{1,2})")
+        private val shortDateRegex = Regex("(?:^|[\\s\\[【(（])(\\d{1,2})[-/.月](\\d{1,2})(?=$|[\\s\\]】）])")
+        private val monthDayRegex = Regex("(\\d{1,2})[-/.月](\\d{1,2})")
+
+        internal fun parseNoticeDate(text: String, now: java.time.LocalDate = java.time.LocalDate.now()): String? {
+            val t = text.trim()
+            fullDateRegex.find(t)?.let { m ->
+                return "%s-%02d-%02d".format(m.groupValues[1], m.groupValues[2].toInt(), m.groupValues[3].toInt())
+            }
+            val m = shortDateRegex.find(t) ?: return null
+            val month = m.groupValues[1].toIntOrNull() ?: return null
+            val day = m.groupValues[2].toIntOrNull() ?: return null
+            var d = runCatching { java.time.LocalDate.of(now.year, month, day) }.getOrNull() ?: return null
+            if (d.isAfter(now.plusDays(31))) d = d.minusYears(1)
+            return d.toString()
+        }
+
+        internal fun parseNoticeListHtml(
+            html: String,
+            source: NoticeSource,
+            baseUrl: String = source.listUrl,
+            now: java.time.LocalDate = java.time.LocalDate.now()
+        ): List<Notice> {
+            val doc = Jsoup.parse(html, baseUrl)
+            val result = LinkedHashMap<String, Notice>()
+            fun findDateForAnchor(a: Element): Pair<String, Element>? {
+                // 优先在 1~3 层祖先里找带日期 class 的元素（仅限只包含 1~2 个链接的条目容器，防止 ul 命中首条日期）
+                var p: Element? = a.parent()
+                var depth = 0
+                while (p != null && depth < 3) {
+                    if (p.tagName() !in setOf("ul", "ol", "tbody", "table", "body", "html") &&
+                        p.select("a[href]").size <= 2
+                    ) {
+                        val dateEl = p.selectFirst(".time, .date, .rq, .list-date, .pubtime, time, [class*=time], [class*=date]")
+                        val dt = dateEl?.let { parseNoticeDate(it.text(), now) }
+                        if (!dt.isNullOrBlank()) return dt to p
+                    }
+                    p = p.parent()
+                    depth++
+                }
+                // 兜底：向祖先（最多 4 层）找完整日期/月-日，仍排除包含多个链接的大容器
+                p = a.parent()
+                depth = 0
+                while (p != null && depth < 4) {
+                    if (p.tagName() !in setOf("ul", "ol", "tbody", "table", "body", "html") &&
+                        p.select("a[href]").size <= 2
+                    ) {
+                        parseNoticeDate(p.text(), now)?.let { return it to p }
+                    }
+                    p = p.parent()
+                    depth++
+                }
+                return null
+            }
+
+            for (a in doc.select("a[href]")) {
+                val href = a.absUrl("href").ifBlank { a.attr("href") }
+                if (!href.startsWith("http")) continue
+                if (href == baseUrl || href == source.listUrl) continue
+                val title = a.text().replace(Regex("\\s+"), " ").trim().ifBlank { a.attr("title").trim() }
+                if (title.length < 6) continue
+                val lower = href.lowercase()
+                if (!(lower.contains("/info/") || lower.contains("/content") || lower.contains("/tzgg") ||
+                        lower.contains("/xytz") || lower.contains("/jbtz") || lower.contains("/xbtz") ||
+                        lower.contains("/ybtz") || lower.endsWith(".htm") || lower.endsWith(".html"))
+                ) continue
+                val found = findDateForAnchor(a) ?: continue
+                val date = found.first
+                val container = found.second
+                val summary = container.text().replace(title, "").trim().take(120)
+                val id = "${source.id}-${href.hashCode()}"
+                result.putIfAbsent(href, Notice(
+                    id = id,
+                    source = source.name,
+                    category = source.category,
+                    title = title,
+                    url = href,
+                    publishedAt = date,
+                    summary = summary,
+                    fetchedAt = System.currentTimeMillis()
+                ))
+                if (result.size >= 30) break
+            }
+            return result.values.sortedByDescending { it.publishedAt }
+        }
     }
 }

@@ -197,7 +197,13 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
 
         fun updateWidget(context: Context, mgr: AppWidgetManager, widgetId: Int) {
             val appContext = context.applicationContext
+            val dark = WidgetTheme.isDark(appContext)
             val views = RemoteViews(appContext.packageName, R.layout.widget_schedule)
+            views.setInt(R.id.widget_root, "setBackgroundResource", WidgetTheme.backgroundRes(dark))
+            views.setTextColor(R.id.widget_header, WidgetTheme.primaryText(dark))
+            views.setTextColor(R.id.widget_prev, WidgetTheme.primaryText(dark))
+            views.setTextColor(R.id.widget_next, WidgetTheme.primaryText(dark))
+            views.setTextColor(R.id.widget_empty, WidgetTheme.secondaryText(dark))
             val offset = dayOffset(appContext, widgetId)
             val date = LocalDate.now().plusDays(offset.toLong())
             val label = if (offset == 0) "今日 · ${ScheduleLogic.formatDate(date)}" else ScheduleLogic.formatDate(date)
@@ -228,9 +234,11 @@ class ScheduleWidgetService : android.widget.RemoteViewsService() {
 
     private class Factory(private val context: Context, private val widgetId: Int) : RemoteViewsFactory {
         private var items: List<WidgetScheduleItem> = emptyList()
+        private var dark = false
 
         override fun onCreate() {}
         override fun onDataSetChanged() {
+            dark = WidgetTheme.isDark(context)
             val app = context.applicationContext as? Application
             val repo = app?.let { AppRepository.get(it) } ?: return
             val offset = if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
@@ -246,6 +254,9 @@ class ScheduleWidgetService : android.widget.RemoteViewsService() {
         override fun getCount(): Int = items.size
         override fun getViewAt(position: Int): RemoteViews {
             val v = RemoteViews(context.packageName, R.layout.widget_schedule_item)
+            v.setTextColor(R.id.widget_time, WidgetTheme.timeText(dark))
+            v.setTextColor(R.id.widget_title, WidgetTheme.primaryText(dark))
+            v.setTextColor(R.id.widget_subtitle, WidgetTheme.secondaryText(dark))
             val item = items.getOrNull(position) ?: return v
             v.setTextViewText(R.id.widget_time, item.time)
             v.setTextViewText(R.id.widget_title, item.title)

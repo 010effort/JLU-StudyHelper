@@ -143,9 +143,16 @@ class WeekTimetableWidgetProvider : AppWidgetProvider() {
             val appContext = context.applicationContext
             val app = appContext as? Application
             val repo = app?.let { AppRepository.get(it) }
+            val dark = WidgetTheme.isDark(appContext)
             val offset = weekOffset(appContext, widgetId)
             val plan = repo?.let { WeekTimetableData.build(it.user.value, it.settings.value, offset) }
             val views = RemoteViews(appContext.packageName, R.layout.widget_week)
+            views.setInt(R.id.week_root, "setBackgroundResource", WidgetTheme.backgroundRes(dark))
+            views.setTextColor(R.id.week_title, WidgetTheme.primaryText(dark))
+            views.setTextColor(R.id.week_prev, WidgetTheme.primaryText(dark))
+            views.setTextColor(R.id.week_next, WidgetTheme.primaryText(dark))
+            views.setTextColor(R.id.week_today, WidgetTheme.accentText(dark))
+            views.setTextColor(R.id.week_empty, WidgetTheme.secondaryText(dark))
             val open = openAppPendingIntent(appContext)
             views.setOnClickPendingIntent(R.id.week_title, open)
             views.setOnClickPendingIntent(R.id.week_prev, actionPending(appContext, widgetId, ACTION_WEEK_PREV, widgetId * 10 + 1))
@@ -169,12 +176,13 @@ class WeekTimetableWidgetProvider : AppWidgetProvider() {
                 plan.dates.forEachIndexed { i, d ->
                     val colId = DAY_IDS[i]
                     views.setTextViewText(colId, "${WEEKDAYS[i]}\n${d.monthValue}/${d.dayOfMonth}")
-                    views.setTextColor(colId, if (d == today) 0xFF1A73E8.toInt() else 0xFF475569.toInt())
+                    views.setTextColor(colId, if (d == today) WidgetTheme.accentText(dark) else WidgetTheme.secondaryText(dark))
                 }
                 views.removeAllViews(R.id.week_rows)
                 plan.periods.forEach { p ->
                     val row = RemoteViews(appContext.packageName, R.layout.widget_week_row)
                     row.setTextViewText(R.id.week_period, p.toString())
+                    row.setTextColor(R.id.week_period, WidgetTheme.secondaryText(dark))
                     for (d in 1..7) {
                         val cellId = CELL_IDS[d - 1]
                         val cell = plan.cells[d to p]

@@ -1,10 +1,22 @@
 package cn.jlu.schedule.ui
 
+import android.annotation.SuppressLint
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +28,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -28,7 +43,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,25 +55,41 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import cn.jlu.schedule.MainViewModel
+import cn.jlu.schedule.auth.extractCasTicket
 import cn.jlu.schedule.data.LibraryAuth
 import cn.jlu.schedule.data.LibraryAuthExpiredException
 import cn.jlu.schedule.data.LibraryReservation
@@ -69,6 +100,8 @@ import cn.jlu.schedule.data.LibrarySeatReservation
 import cn.jlu.schedule.data.librarySeatReservationConflicts
 import cn.jlu.schedule.data.parseLibraryDateTime
 import kotlinx.coroutines.launch
+import kotlin.math.floor
+import kotlin.math.roundToInt
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -120,16 +153,16 @@ private fun LibraryLoginView(
     onShowWeb: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var tokenInput by rememberSaveable { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
+    var showCasWeb by remember { mutableStateOf(false) }
+    var casLoginUrl by remember { mutableStateOf("") }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         SectionCard(title = "图书馆座位预约") {
             Text(
-                "使用统一身份认证登录，或粘贴浏览器请求头中的 Authorization Token。",
+                "使用统一身份认证登录（复用教务登录状态）。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -140,52 +173,147 @@ private fun LibraryLoginView(
                 onClick = {
                     scope.launch {
                         loading = true
-                        error = ""
-                        vm.loginLibraryWithCas()
-                            .onSuccess { onLoggedIn(it) }
-                            .onFailure { error = it.message ?: "登录失败" }
+                        // 把教务登录产生的 CAS Cookie 同步到 WebView，再走 CAS 页面自动换票：
+                        // 已有教务会话时会自动跳转并截取 ticket；会话失效时可直接在页面内重新认证。
+                        runCatching { vm.prepareQrWebView() }
+                        val url = runCatching { client.fetchCasAuthUrl() }
+                            .getOrNull()
+                            ?.trim()
+                            ?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                            ?: "https://cas.jlu.edu.cn/tpass/login?service=https://libseat.jlu.edu.cn/pages/user/auth"
+                        casLoginUrl = url
                         loading = false
+                        showCasWeb = true
                     }
                 }
-            ) { Text(if (loading) "登录中…" else "统一身份认证登录") }
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = tokenInput,
-                onValueChange = { tokenInput = it },
-                label = { Text("Authorization Token") },
-                modifier = Modifier.fillMaxWidth().height(108.dp)
-            )
-            Text(
-                "获取方式：网页登录 libseat.jlu.edu.cn 后，在开发者工具 Network 中复制请求头 Authorization 的完整值。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(6.dp))
-            Button(
-                enabled = !loading && tokenInput.isNotBlank(),
-                modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    scope.launch {
-                        loading = true
-                        error = ""
-                        runCatching {
-                            val parsed = client.parseManualToken(tokenInput) ?: error("Token 格式不正确")
-                            val name = client.verifyAuth(parsed)
-                            val saved = parsed.copy(displayName = name)
-                            client.saveAuth(saved)
-                            saved
-                        }.onSuccess { onLoggedIn(it) }
-                            .onFailure { error = it.message ?: "Token 无效" }
-                        loading = false
-                    }
-                }
-            ) { Text(if (loading) "验证中…" else "使用 Token 登录") }
-            if (error.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            }
+            ) { Text(if (loading) "准备登录…" else "统一身份认证登录") }
             Spacer(Modifier.height(4.dp))
             TextButton(onClick = onShowWeb) { Text("使用网页版") }
+        }
+    }
+    if (showCasWeb && casLoginUrl.isNotBlank()) {
+        LibraryCasLoginDialog(
+            vm = vm,
+            client = client,
+            casLoginUrl = casLoginUrl,
+            onLoggedIn = {
+                showCasWeb = false
+                onLoggedIn(it)
+            },
+            onDismiss = { showCasWeb = false }
+        )
+    }
+}
+
+/** 在应用内打开 CAS 页面，复用 WebView 中已有教务登录态；截取回跳的 ticket 后原生换取图书馆会话，不加载图书馆首页弹窗。 */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun LibraryCasLoginDialog(
+    vm: MainViewModel,
+    client: LibrarySeatClient,
+    casLoginUrl: String,
+    onLoggedIn: (LibraryAuth) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var exchanging by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val webViewState = remember { mutableStateOf<WebView?>(null) }
+    val handled = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+
+    fun exchangeTicket(ticket: String) {
+        if (!handled.compareAndSet(false, true)) return
+        scope.launch {
+            exchanging = true
+            error = ""
+            runCatching {
+                client.exchangeCasTicket(ticket).also { client.saveAuth(it) }
+            }.onSuccess { auth ->
+                exchanging = false
+                onLoggedIn(auth)
+            }.onFailure { e ->
+                exchanging = false
+                error = e.message ?: "统一身份认证登录失败"
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { if (!exchanging) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TextButton(onClick = { if (!exchanging) onDismiss() }, enabled = !exchanging) { Text("关闭") }
+                    Column(Modifier.weight(1f)) {
+                        Text("统一身份认证", style = MaterialTheme.typography.titleMedium)
+                        if (error.isNotBlank()) {
+                            Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 2)
+                        }
+                    }
+                    if (exchanging) {
+                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    } else if (error.isNotBlank()) {
+                        TextButton(onClick = {
+                            error = ""
+                            handled.set(false)
+                            webViewState.value?.loadUrl(casLoginUrl)
+                        }) { Text("重试") }
+                    }
+                }
+                AndroidView(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.useWideViewPort = true
+                            settings.loadWithOverviewMode = true
+                            settings.javaScriptCanOpenWindowsAutomatically = true
+                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                            val cm = CookieManager.getInstance()
+                            cm.setAcceptCookie(true)
+                            cm.setAcceptThirdPartyCookies(this, true)
+                            webViewClient = object : WebViewClient() {
+                                private fun tryCapture(url: String?): Boolean {
+                                    val u = url.orEmpty()
+                                    if (!u.contains("libseat.jlu.edu.cn") && !u.contains("/pages/user/auth")) return false
+                                    val ticket = extractCasTicket(u) ?: return false
+                                    stopLoading()
+                                    exchangeTicket(ticket)
+                                    return true
+                                }
+                                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                    return tryCapture(request?.url?.toString())
+                                }
+                                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                                    tryCapture(url)
+                                }
+                            }
+                            webViewState.value = this
+                            loadUrl(casLoginUrl)
+                        }
+                    }
+                )
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching {
+                webViewState.value?.let { wv ->
+                    (wv.parent as? ViewGroup)?.removeView(wv)
+                    wv.stopLoading()
+                    wv.destroy()
+                }
+            }
+            webViewState.value = null
         }
     }
 }
@@ -414,6 +542,10 @@ private fun LibraryRoomDetail(
     var mapZoom by remember { mutableFloatStateOf(1f) }
     var mapOffset by remember { mutableStateOf(Offset.Zero) }
     var mapViewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var mapFitPending by remember { mutableStateOf(true) }
+    var mapTopInRoot by remember { mutableIntStateOf(0) }
+    var mapTouching by remember { mutableStateOf(false) }
+    val pageScroll = rememberScrollState()
     val setPagerSwipe = LocalPagerSwipeController.current
     DisposableEffect(Unit) {
         onDispose { setPagerSwipe?.invoke(true) }
@@ -421,6 +553,7 @@ private fun LibraryRoomDetail(
     LaunchedEffect(seats) {
         mapZoom = 1f
         mapOffset = Offset.Zero
+        mapFitPending = true
     }
 
     fun handleError(e: Throwable) {
@@ -462,7 +595,7 @@ private fun LibraryRoomDetail(
     }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
+        Modifier.fillMaxSize().verticalScroll(pageScroll, enabled = !mapTouching).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -519,10 +652,117 @@ private fun LibraryRoomDetail(
         }
 
         if (seatsLoaded) {
-            val seatList = seats.filter { it.type == "SEAT" }
-            val maxX = seatList.maxOfOrNull { it.x } ?: -1
-            val maxY = seatList.maxOfOrNull { it.y } ?: -1
-            val seatMap = remember(seats) { seatList.associateBy { it.x to it.y } }
+            val seatList = remember(seats) { seats.filter { it.type == "SEAT" } }
+            // 仅保留实际存在的座位行列，消除走廊/墙体留下的巨大空白，避免画布过大找不到座位
+            val xs = remember(seatList) { seatList.map { it.x }.distinct().sorted() }
+            val ys = remember(seatList) { seatList.map { it.y }.distinct().sorted() }
+            val xIndex = remember(xs) { xs.withIndex().associate { it.value to it.index } }
+            val yIndex = remember(ys) { ys.withIndex().associate { it.value to it.index } }
+            val seatMap = remember(seatList) {
+                seatList.mapNotNull { s ->
+                    val xi = xIndex[s.x] ?: return@mapNotNull null
+                    val yi = yIndex[s.y] ?: return@mapNotNull null
+                    (xi to yi) to s
+                }.toMap()
+            }
+            val maxX = (xs.size - 1).coerceAtLeast(0)
+            val maxY = (ys.size - 1).coerceAtLeast(0)
+            val freeSeats = remember(seatList) {
+                seatList.filter { it.enabled && (it.status == "FREE" || it.status.isBlank()) }
+                    .sortedWith(
+                        compareBy<LibrarySeat> { Regex("\\d+").find(it.name)?.value?.toIntOrNull() ?: Int.MAX_VALUE }
+                            .thenBy { it.name }
+                    )
+            }
+            val density = LocalDensity.current
+            val cellPx = with(density) { 36.dp.toPx() }
+            val gridHeight = (ys.size * 36).dp
+            val viewportHeight = when {
+                gridHeight > 420.dp -> 420.dp
+                gridHeight < 240.dp -> 240.dp
+                else -> gridHeight
+            }
+            val contentWidthPx = xs.size * cellPx
+            val contentHeightPx = ys.size * cellPx
+            val clampOffset: (Offset, Float) -> Offset = { off, z ->
+                val vw = mapViewportSize.width.toFloat()
+                val vh = mapViewportSize.height.toFloat()
+                val sw = contentWidthPx * z
+                val sh = contentHeightPx * z
+                val ox = if (sw <= vw) (vw - sw) / 2f else off.x.coerceIn(vw - sw, 0f)
+                val oy = if (sh <= vh) (vh - sh) / 2f else off.y.coerceIn(vh - sh, 0f)
+                Offset(ox, oy)
+            }
+            val fitView: () -> Unit = {
+                if (mapViewportSize.width > 0 && mapViewportSize.height > 0 &&
+                    contentWidthPx > 0f && contentHeightPx > 0f
+                ) {
+                    val fit = minOf(
+                        mapViewportSize.width / contentWidthPx,
+                        mapViewportSize.height / contentHeightPx
+                    ).coerceIn(0.08f, 1.0f)
+                    mapZoom = fit
+                    mapOffset = Offset(
+                        (mapViewportSize.width - contentWidthPx * fit) / 2f,
+                        (mapViewportSize.height - contentHeightPx * fit) / 2f
+                    )
+                }
+            }
+            LaunchedEffect(seats, mapViewportSize, mapFitPending) {
+                if (mapFitPending && mapViewportSize.width > 0 && mapViewportSize.height > 0) {
+                    fitView()
+                    mapFitPending = false
+                }
+            }
+            val latestClampOffset by rememberUpdatedState(clampOffset)
+            val changeZoom: (Float) -> Unit = { factor ->
+                val old = mapZoom
+                val next = (old * factor).coerceIn(0.08f, 3f)
+                val cx = mapViewportSize.width / 2f
+                val cy = mapViewportSize.height / 2f
+                val adjusted = Offset(
+                    cx - (cx - mapOffset.x) * (next / old),
+                    cy - (cy - mapOffset.y) * (next / old)
+                )
+                mapZoom = next
+                mapOffset = clampOffset(adjusted, next)
+            }
+            val handleSeatClick: (LibrarySeat) -> Unit = { seat ->
+                selectedSeat = seat
+                if (seat.status == "HALF_OCCUPIED") {
+                    halfSeat = seat
+                    seatReservations = emptyList()
+                    reservationsError = ""
+                    reservationsLoading = true
+                    scope.launch {
+                        runCatching { client.fetchSeatReservations(auth, seat.id, date) }
+                            .onSuccess { list ->
+                                val now = LocalDateTime.now()
+                                seatReservations = list.filter { r ->
+                                    val end = parseLibraryDateTime(r.endTime)
+                                    end == null || end.isAfter(now)
+                                }
+                            }
+                            .onFailure { e ->
+                                if (e is LibraryAuthExpiredException) onExpired()
+                                else reservationsError = e.message ?: "已有预约查询失败"
+                            }
+                        reservationsLoading = false
+                    }
+                } else {
+                    confirmReserve = true
+                }
+            }
+            val latestSeatClick by rememberUpdatedState(handleSeatClick)
+            val selectedBorderColor = MaterialTheme.colorScheme.primary
+            val textMeasurer = rememberTextMeasurer()
+            val labelFontSp = (((36f * mapZoom) * 0.38f).coerceIn(5.5f, 15f) * 2f).roundToInt() / 2f
+            val labelLayouts = remember(seatList, labelFontSp) {
+                val style = TextStyle(color = Color.White, fontSize = labelFontSp.sp, fontWeight = FontWeight.Medium)
+                seatList.associate { seat ->
+                    seat.id to textMeasurer.measure(AnnotatedString(seat.name.take(4)), style, maxLines = 1)
+                }
+            }
             SectionCard(title = "选择座位（${seatList.count { it.enabled && it.status != "OCCUPIED" }} 个可选）") {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     LegendDot(Color(0xFF3C8F6E), "可预约")
@@ -534,44 +774,18 @@ private fun LibraryRoomDetail(
                 if (seatList.isEmpty()) {
                     Text("未获取到座位数据", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
-                    val gridWidth = ((maxX + 1) * 36).dp
-                    val gridHeight = ((maxY + 1) * 36).dp
-                    val viewportHeight = when {
-                        gridHeight > 420.dp -> 420.dp
-                        gridHeight < 240.dp -> 240.dp
-                        else -> gridHeight
-                    }
-                    val density = LocalDensity.current
-                    val contentWidthPx = with(density) { gridWidth.toPx() }
-                    val contentHeightPx = with(density) { gridHeight.toPx() }
-                    val clampOffset: (Offset, Float) -> Offset = { off, z ->
-                        val minX = (mapViewportSize.width - contentWidthPx * z).coerceAtMost(0f)
-                        val minY = (mapViewportSize.height - contentHeightPx * z).coerceAtMost(0f)
-                        Offset(off.x.coerceIn(minX, 0f), off.y.coerceIn(minY, 0f))
-                    }
-                    val changeZoom: (Float) -> Unit = { factor ->
-                        val old = mapZoom
-                        val next = (old * factor).coerceIn(0.6f, 3f)
-                        val cx = mapViewportSize.width / 2f
-                        val cy = mapViewportSize.height / 2f
-                        val adjusted = Offset(
-                            cx - (cx - mapOffset.x) * (next / old),
-                            cy - (cy - mapOffset.y) * (next / old)
-                        )
-                        mapZoom = next
-                        mapOffset = clampOffset(adjusted, next)
-                    }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            "双指缩放 · 拖动查看",
+                            "缩放 / 拖动",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1
                         )
                         Text("${(mapZoom * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         TextButton(onClick = { changeZoom(0.8f) }) { Text("－") }
                         TextButton(onClick = { changeZoom(1.25f) }) { Text("＋") }
-                        TextButton(onClick = { mapZoom = 1f; mapOffset = Offset.Zero }) { Text("重置") }
+                        TextButton(onClick = { fitView() }) { Text("重置") }
                     }
                     Box(
                         Modifier
@@ -579,106 +793,159 @@ private fun LibraryRoomDetail(
                             .height(viewportHeight)
                             .clipToBounds()
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+                            .onGloballyPositioned { mapTopInRoot = it.positionInRoot().y.toInt() }
                             .onSizeChanged { mapViewportSize = it }
-                            .pointerInput(Unit) {
-                                awaitPointerEventScope {
-                                    var locked = false
-                                    while (true) {
-                                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                                        val pressed = event.changes.any { it.pressed }
-                                        if (pressed && !locked) {
-                                            locked = true
-                                            setPagerSwipe?.invoke(false)
-                                        } else if (!pressed && locked) {
-                                            locked = false
-                                            setPagerSwipe?.invoke(true)
+                            .pointerInput(seats) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    mapTouching = true
+                                    setPagerSwipe?.invoke(false)
+                                    var moved = false
+                                    var lastUpPos = down.position
+                                    try {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val pressed = event.changes.filter { it.pressed }
+                                            if (pressed.isEmpty()) {
+                                                lastUpPos = event.changes.firstOrNull { it.id == down.id }?.position ?: lastUpPos
+                                                break
+                                            }
+                                            val zoomChange = event.calculateZoom()
+                                            val panChange = event.calculatePan()
+                                            if (!moved) {
+                                                val primary = pressed.firstOrNull { it.id == down.id } ?: pressed.first()
+                                                val total = primary.position - down.position
+                                                if (total.getDistance() > viewConfiguration.touchSlop ||
+                                                    pressed.size > 1 ||
+                                                    (zoomChange - 1f) > 0.02f || (1f - zoomChange) > 0.02f
+                                                ) {
+                                                    moved = true
+                                                }
+                                            }
+                                            if (moved) {
+                                                val old = mapZoom
+                                                val next = (old * zoomChange).coerceIn(0.08f, 3f)
+                                                val centroid = pressed.fold(Offset.Zero) { acc, c -> acc + c.position } / pressed.size.toFloat()
+                                                val adjusted = Offset(
+                                                    centroid.x - (centroid.x - mapOffset.x) * (next / old),
+                                                    centroid.y - (centroid.y - mapOffset.y) * (next / old)
+                                                ) + panChange
+                                                mapZoom = next
+                                                mapOffset = latestClampOffset(adjusted, next)
+                                                event.changes.forEach { it.consume() }
+                                            }
+                                        }
+                                    } finally {
+                                        mapTouching = false
+                                        setPagerSwipe?.invoke(true)
+                                    }
+                                    if (!moved && mapZoom > 0f) {
+                                        val cellScreen = cellPx * mapZoom
+                                        val xi = floor((lastUpPos.x - mapOffset.x) / cellScreen).toInt()
+                                        val yi = floor((lastUpPos.y - mapOffset.y) / cellScreen).toInt()
+                                        if (xi in 0..maxX && yi in 0..maxY) {
+                                            seatMap[xi to yi]
+                                                ?.takeIf { it.enabled && it.status != "OCCUPIED" }
+                                                ?.let { latestSeatClick(it) }
                                         }
                                     }
-                                }
-                            }
-                            .pointerInput(Unit) {
-                                detectTransformGestures { centroid, pan, gestureZoom, _ ->
-                                    val old = mapZoom
-                                    val next = (old * gestureZoom).coerceIn(0.6f, 3f)
-                                    val adjusted = Offset(
-                                        centroid.x - (centroid.x - mapOffset.x) * (next / old),
-                                        centroid.y - (centroid.y - mapOffset.y) * (next / old)
-                                    ) + pan
-                                    mapZoom = next
-                                    mapOffset = clampOffset(adjusted, next)
                                 }
                             }
                     ) {
-                        Box(
-                            Modifier
-                                .width(gridWidth)
-                                .height(gridHeight)
-                                .graphicsLayer {
-                                    scaleX = mapZoom
-                                    scaleY = mapZoom
-                                    translationX = mapOffset.x
-                                    translationY = mapOffset.y
-                                    transformOrigin = TransformOrigin(0f, 0f)
-                                }
-                        ) {
-                            Column {
-                                for (y in 0..maxY) {
-                                    Row {
-                                        for (x in 0..maxX) {
-                                            val seat = seatMap[x to y]
-                                            if (seat != null) {
-                                                val canSelect = seat.enabled && seat.status != "OCCUPIED"
-                                                val color = when {
-                                                    !seat.enabled -> Color(0xFF9E9E9E)
-                                                    seat.status == "OCCUPIED" -> Color(0xFFD84315)
-                                                    seat.status == "HALF_OCCUPIED" -> Color(0xFFC27A32)
-                                                    else -> Color(0xFF3C8F6E)
-                                                }
-                                                val selected = selectedSeat?.id == seat.id
-                                                Box(
-                                                    Modifier
-                                                        .size(36.dp)
-                                                        .padding(2.dp)
-                                                        .clip(RoundedCornerShape(5.dp))
-                                                        .background(color)
-                                                        .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(5.dp)) else Modifier)
-                                                        .clickable(enabled = canSelect) {
-                                                            selectedSeat = seat
-                                                            if (seat.status == "HALF_OCCUPIED") {
-                                                                halfSeat = seat
-                                                                seatReservations = emptyList()
-                                                                reservationsError = ""
-                                                                reservationsLoading = true
-                                                                scope.launch {
-                                                                    runCatching { client.fetchSeatReservations(auth, seat.id, date) }
-                                                                        .onSuccess { list ->
-                                                                            val now = LocalDateTime.now()
-                                                                            seatReservations = list.filter { r ->
-                                                                                val end = parseLibraryDateTime(r.endTime)
-                                                                                end == null || end.isAfter(now)
-                                                                            }
-                                                                        }
-                                                                        .onFailure { e ->
-                                                                            if (e is LibraryAuthExpiredException) onExpired()
-                                                                            else reservationsError = e.message ?: "已有预约查询失败"
-                                                                        }
-                                                                    reservationsLoading = false
-                                                                }
-                                                            } else {
-                                                                confirmReserve = true
-                                                            }
-                                                        },
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(seat.name.take(4), color = Color.White, fontSize = 9.sp, maxLines = 1)
-                                                }
-                                            } else {
-                                                Spacer(Modifier.size(36.dp))
-                                            }
-                                        }
+                        Canvas(Modifier.fillMaxSize()) {
+                            val zoom = mapZoom
+                            val cellScreen = cellPx * zoom
+                            if (cellScreen <= 0f || size.width <= 0f) return@Canvas
+                            val pad = cellScreen * 0.055f
+                            val boxSize = cellScreen - pad * 2f
+                            if (boxSize <= 0f) return@Canvas
+                            val cornerPx = (5.dp.toPx()).coerceAtMost(boxSize * 0.25f)
+                            val corner = CornerRadius(cornerPx)
+                            val minXi = floor((0f - mapOffset.x) / cellScreen).toInt().coerceAtLeast(0)
+                            val maxXi = floor((size.width - mapOffset.x) / cellScreen).toInt().coerceAtMost(maxX)
+                            val minYi = floor((0f - mapOffset.y) / cellScreen).toInt().coerceAtLeast(0)
+                            val maxYi = floor((size.height - mapOffset.y) / cellScreen).toInt().coerceAtMost(maxY)
+                            if (minXi > maxXi || minYi > maxYi) return@Canvas
+                            for (yi in minYi..maxYi) {
+                                for (xi in minXi..maxXi) {
+                                    val seat = seatMap[xi to yi] ?: continue
+                                    val left = mapOffset.x + xi * cellScreen + pad
+                                    val top = mapOffset.y + yi * cellScreen + pad
+                                    val color = when {
+                                        !seat.enabled -> Color(0xFF9E9E9E)
+                                        seat.status == "OCCUPIED" -> Color(0xFFD84315)
+                                        seat.status == "HALF_OCCUPIED" -> Color(0xFFC27A32)
+                                        else -> Color(0xFF3C8F6E)
+                                    }
+                                    drawRoundRect(
+                                        color = color,
+                                        topLeft = Offset(left, top),
+                                        size = Size(boxSize, boxSize),
+                                        cornerRadius = corner
+                                    )
+                                    if (selectedSeat?.id == seat.id) {
+                                        drawRoundRect(
+                                            color = selectedBorderColor,
+                                            topLeft = Offset(left, top),
+                                            size = Size(boxSize, boxSize),
+                                            cornerRadius = corner,
+                                            style = Stroke(width = 2.dp.toPx())
+                                        )
+                                    }
+                                    val layout = labelLayouts[seat.id]
+                                    if (layout != null) {
+                                        drawText(
+                                            textLayoutResult = layout,
+                                            topLeft = Offset(
+                                                left + (boxSize - layout.size.width) / 2f,
+                                                top + (boxSize - layout.size.height) / 2f
+                                            )
+                                        )
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+            if (freeSeats.isNotEmpty()) {
+                SectionCard(title = "空闲座位（${freeSeats.size}）") {
+                    freeSeats.chunked(4).forEach { rowSeats ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            rowSeats.forEach { seat ->
+                                OutlinedButton(
+                                    onClick = {
+                                        selectedSeat = seat
+                                        val xi = xIndex[seat.x]
+                                        val yi = yIndex[seat.y]
+                                        if (xi != null && yi != null &&
+                                            mapViewportSize.width > 0 && mapViewportSize.height > 0
+                                        ) {
+                                            val cellPx = with(density) { 36.dp.toPx() }
+                                            val z = mapZoom.coerceAtLeast(1f)
+                                            val cx = (xi + 0.5f) * cellPx
+                                            val cy = (yi + 0.5f) * cellPx
+                                            mapZoom = z
+                                            mapOffset = clampOffset(
+                                                Offset(
+                                                    mapViewportSize.width / 2f - cx * z,
+                                                    mapViewportSize.height / 2f - cy * z
+                                                ),
+                                                z
+                                            )
+                                            val desiredTop = with(density) { 150.dp.toPx() }
+                                            val targetScroll = (pageScroll.value + mapTopInRoot - desiredTop)
+                                                .toInt().coerceIn(0, pageScroll.maxValue)
+                                            scope.launch { pageScroll.animateScrollTo(targetScroll) }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                                ) {
+                                    Text(seat.name.ifBlank { "#${seat.id}" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            repeat(4 - rowSeats.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
