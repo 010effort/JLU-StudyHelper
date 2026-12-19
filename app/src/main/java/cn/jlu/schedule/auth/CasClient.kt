@@ -351,6 +351,13 @@ sealed class QrPollResult {
     data class Error(val message: String) : QrPollResult()
 }
 
+/** 从 CAS 重定向地址或自动跳转页面中提取 service ticket。 */
+internal fun extractCasTicket(text: String): String? {
+    val raw = Regex("[?&]ticket=([^&#\\s\"'<>]+)").find(text)?.groupValues?.get(1) ?: return null
+    val decoded = runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+    return decoded.trim().takeIf { it.isNotBlank() }
+}
+
 class CasClient(context: Context) {
     val cookieJar = PersistentCookieJar(context.applicationContext)
 
@@ -567,21 +574,52 @@ class CasClient(context: Context) {
 
     /** 使用现有 CAS 会话（TGC）为任意 service 静默换取服务票据；CAS 会话失效时返回 null。 */
     suspend fun fetchServiceTicket(service: String): String? = withContext(Dispatchers.IO) {
-        if (!hasCasCookie()) return@withContext null
+        val serviceEnc = URLEncoder.encode(service, "UTF-8").replace("+", "%20").replace("*", "%2A")
+        fetchTicketFromLoginUrl("$CAS_BASE/login?service=$serviceEnc")
+    }
+
+    /**
+     * 访问 CAS 登录地址（可带任意 service），手动逐跳读取 302 的 Location 并提取 ticket。
+     * 不跟随到业务回调页面，避免回调页脚本/Cookie 干扰或票根被提前消耗。
+     */
+    suspend fun fetchTicketFromLoginUrl(loginUrl: String): String? = withContext(Dispatchers.IO) {
         runCatching {
-            val serviceEnc = URLEncoder.encode(service, "UTF-8").replace("+", "%20").replace("*", "%2A")
-            val url = "$CAS_BASE/login?service=$serviceEnc"
-            val req = Request.Builder().url(url)
-                .header("User-Agent", UA)
-                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                .get().build()
-            webClient.newCall(req).execute().use { resp ->
-                val finalUrl = resp.request.url
-                val ticket = finalUrl.queryParameter("ticket")
-                if (!ticket.isNullOrBlank()) return@use ticket
-                val body = resp.body?.string().orEmpty()
-                Regex("[?&]ticket=([^&#\\s\"']+)").find(body)?.groupValues?.get(1)
+            var current = loginUrl
+            for (i in 0 until 10) {
+                var nextUrl: String? = null
+                var foundTicket: String? = null
+                val req = Request.Builder().url(current)
+                    .header("User-Agent", UA)
+                    .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                    .header("Referer", "https://cas.jlu.edu.cn/")
+                    .get().build()
+                casHttp.newCall(req).execute().use { resp ->
+                    val loc = resp.header("Location")
+                    if (!loc.isNullOrBlank()) {
+                        val resolved = resolve(loc)
+                        foundTicket = extractCasTicket(resolved)
+                        if (foundTicket == null) nextUrl = resolved
+                    } else {
+                        val body = resp.body?.string().orEmpty()
+                        foundTicket = extractCasTicket(body)
+                        if (foundTicket == null) {
+                            val refresh = Regex("(?i)(?:url\\s*=\\s*[\"']?|location\\.(?:href|replace)\\s*\\(\\s*[\"'])([^\"'\\s>]+)").find(body)?.groupValues?.get(1)
+                            if (!refresh.isNullOrBlank()) {
+                                val resolved = resolve(refresh)
+                                foundTicket = extractCasTicket(resolved) ?: extractCasTicket(resolved.substringAfter('?', ""))
+                                if (foundTicket == null && resolved.startsWith("https://cas.jlu.edu.cn/", ignoreCase = true)) {
+                                    nextUrl = resolved
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!foundTicket.isNullOrBlank()) return@runCatching foundTicket
+                val next = nextUrl ?: break
+                if (next == current) break
+                current = next
             }
+            null
         }.getOrNull()
     }
 
@@ -654,14 +692,16 @@ class CasClient(context: Context) {
                 header.split(';').forEach { part ->
                     val kv = part.trim().split('=', limit = 2)
                     if (kv.size == 2 && kv[0].isNotBlank()) {
-                        val cookie = Cookie.Builder()
-                            .name(kv[0].trim())
-                            .value(kv[1].trim())
-                            .domain(httpUrl.host)
-                            .path("/")
-                            .build()
-                        collected.add(cookie)
-                        count++
+                        runCatching {
+                            val cookie = Cookie.Builder()
+                                .name(kv[0].trim())
+                                .value(kv[1].trim())
+                                .domain(httpUrl.host)
+                                .path("/")
+                                .build()
+                            collected.add(cookie)
+                            count++
+                        }
                     }
                 }
             }
@@ -674,7 +714,7 @@ class CasClient(context: Context) {
 
     private fun resolve(url: String): String {
         if (url.startsWith("http")) return url
-        val base = CAS_BASE.toHttpUrlOrNull() ?: return url
+        val base = "$CAS_BASE/".toHttpUrlOrNull() ?: return url
         return base.resolve(url)?.toString() ?: url
     }
 

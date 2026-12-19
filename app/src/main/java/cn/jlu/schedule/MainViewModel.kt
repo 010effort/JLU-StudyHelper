@@ -121,10 +121,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 使用当前 CAS 会话为图书馆座位系统换取票据并登录，成功返回加密保存的会话。 */
     suspend fun loginLibraryWithCas(): Result<LibraryAuth> = runCatching {
-        val service = "https://libseat.jlu.edu.cn/pages/user/auth"
-        val ticket = cas.fetchServiceTicket(service)
+        val fallbackService = "https://libseat.jlu.edu.cn/pages/user/auth"
+        // 优先使用图书馆后端 /cas/url 返回的精确 CAS 登录地址，避免 service 参数不一致
+        val casLoginUrl = runCatching { librarySeatClient.fetchCasAuthUrl() }
+            .getOrNull()
+            ?.trim()
+            ?.takeIf { it.startsWith("https://", ignoreCase = true) }
+        suspend fun requestTicket(): String? =
+            if (casLoginUrl != null) cas.fetchTicketFromLoginUrl(casLoginUrl)
+            else cas.fetchServiceTicket(fallbackService)
+        var ticket = requestTicket()
+        if (ticket.isNullOrBlank()) {
+            // 扫码登录等场景中有效会话可能只存在于内嵌 WebView，先回导 Cookie 再重试一次
+            withContext(Dispatchers.IO) { runCatching { cas.importWebViewCookies() } }
+            ticket = requestTicket()
+        }
+        val t = ticket?.takeIf { it.isNotBlank() }
             ?: error("统一身份认证会话不可用，请先在「我的」重新登录教务，或手动粘贴 Token")
-        librarySeatClient.exchangeCasTicket(ticket).also { librarySeatClient.saveAuth(it) }
+        librarySeatClient.exchangeCasTicket(t).also { librarySeatClient.saveAuth(it) }
     }
 
     // ---------------- 登录 ----------------

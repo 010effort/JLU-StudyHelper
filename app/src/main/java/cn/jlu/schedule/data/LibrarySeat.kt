@@ -197,6 +197,18 @@ class LibrarySeatClient(context: Context) {
 
     // ---------------- 登录 ----------------
 
+    /** 获取图书馆后端配置的 CAS 登录地址（包含精确的 service 参数）。 */
+    suspend fun fetchCasAuthUrl(): String = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("$BASE/third-party-auth/cas/url")
+            .header("Authorization", DEFAULT_AUTH)
+            .header("SPACE", "LIBRARY")
+            .header("Accept", "*/*")
+            .header("User-Agent", userAgent)
+            .get().build()
+        executeRaw(req).trim().trim('"')
+    }
+
     suspend fun exchangeCasTicket(ticket: String): LibraryAuth = withContext(Dispatchers.IO) {
         val form = FormBody.Builder().add("type", "cas").add("certificate", ticket).build()
         val req = Request.Builder()

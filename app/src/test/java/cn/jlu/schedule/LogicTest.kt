@@ -537,6 +537,13 @@ class LogicTest {
         assertEquals("", parse(""))
     }
 
+    @Test fun casTicketExtractionSupportsRedirectAndScript() {
+        assertEquals("ST-123-abc", cn.jlu.schedule.auth.extractCasTicket("https://libseat.jlu.edu.cn/pages/user/auth?ticket=ST-123-abc"))
+        assertEquals("ST-456-xyz", cn.jlu.schedule.auth.extractCasTicket("Location: https://libseat.jlu.edu.cn/pages/user/auth?ticket=ST-456-xyz&x=1"))
+        assertEquals("ST-789", cn.jlu.schedule.auth.extractCasTicket("window.location.href='https://libseat.jlu.edu.cn/pages/user/auth?ticket=ST-789';"))
+        assertNull(cn.jlu.schedule.auth.extractCasTicket("https://cas.jlu.edu.cn/tpass/login?service=https%3A%2F%2Flibseat.jlu.edu.cn%2Fpages%2Fuser%2Fauth"))
+    }
+
     @Test fun librarySeatReservationConflictDetection() {
         val existing = listOf(
             cn.jlu.schedule.data.LibrarySeatReservation(
