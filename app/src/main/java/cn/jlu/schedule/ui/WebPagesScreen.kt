@@ -27,14 +27,17 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -96,9 +99,9 @@ fun WebPagesScreen(vm: MainViewModel, cache: WebPageCache) {
         // 仅创建当前选中页面的 WebView，其余页面不发起请求
         when (tab) {
             0 -> LibrarySeatTab(vm, cache)
-            1 -> BrowserWebTab(vm, cache, "智慧学工", "https://zhxg.jlu.edu.cn/mstudent/home/appcenter")
+            1 -> BrowserWebTab(vm, cache, "智慧学工", "https://zhxg.jlu.edu.cn/mstudent/home/appcenter", adaptDark = true)
             2 -> SportsVenueTab(vm, cache)
-            else -> BrowserWebTab(vm, cache, "校园卡管理", "https://ykt.jlu.edu.cn/plat/login?synAccessSource=h5&loginFrom=h5&type=login")
+            else -> BrowserWebTab(vm, cache, "校园卡管理", "https://ykt.jlu.edu.cn/plat/login?synAccessSource=h5&loginFrom=h5&type=login", adaptDark = true)
         }
     }
 }
@@ -198,6 +201,45 @@ private fun SportsVenueTab(vm: MainViewModel, cache: WebPageCache) {
     }
 }
 
+/**
+ * 为未原生适配深色模式的教务/学工/校园卡网页注入深色滤镜；若页面自身已是深色背景则跳过，
+ * 浅色模式下移除注入样式并恢复原始显示。使用 CSS 滤镜而非 WebView 系统暗化，保证应用内
+ * 手动切换深浅色时也能立即生效。
+ */
+internal fun applyWebDarkMode(wv: WebView, dark: Boolean) {
+    val bg = if (dark) 0xFF121318.toInt() else 0xFFFFFFFF.toInt()
+    wv.setBackgroundColor(bg)
+    val js = """
+        (function(){
+          var id='jlu-force-dark';
+          var old=document.getElementById(id);
+          if(old) old.remove();
+          document.documentElement.style.filter='';
+          if(!${if (dark) "true" else "false"}) return;
+          function light(el){
+            try {
+              var c=getComputedStyle(el).backgroundColor;
+              var m=/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/.exec(c);
+              if(!m) return null;
+              var a=(m[4]===undefined?1:parseFloat(m[4]));
+              if(a<0.1) return null;
+              var lum=(0.299*(+m[1])+0.587*(+m[2])+0.114*(+m[3]))/255;
+              return lum>0.5;
+            } catch(e){ return null; }
+          }
+          var isLight=light(document.body);
+          if(isLight===null) isLight=light(document.documentElement);
+          if(isLight===null) isLight=true;
+          if(!isLight) return;
+          var s=document.createElement('style');
+          s.id=id;
+          s.textContent='html{filter:invert(1) hue-rotate(180deg) !important;background:#fff !important;}img,video,picture,canvas,iframe,[style*="background-image"]{filter:invert(1) hue-rotate(180deg) !important;}';
+          document.documentElement.appendChild(s);
+        })();
+    """.trimIndent()
+    runCatching { wv.evaluateJavascript(js, null) }
+}
+
 /** 通用内嵌浏览器页面：复用缓存的 WebView，只在首次打开时加载页面。 */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -207,8 +249,12 @@ internal fun BrowserWebTab(
     title: String,
     url: String,
     onEditParams: (() -> Unit)? = null,
-    editLabel: String = "参数"
+    editLabel: String = "参数",
+    adaptDark: Boolean = false
 ) {
+    val appDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val useDark = adaptDark && appDark
+    val currentDark by rememberUpdatedState(useDark)
     val existing = remember(url) { cache.get(url) }
     var progress by remember(url) { mutableStateOf(if (existing != null) 100 else 0) }
     var canGoBack by remember(url) { mutableStateOf(existing?.canGoBack() == true) }
@@ -222,10 +268,15 @@ internal fun BrowserWebTab(
         wv.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, loadedUrl: String?, favicon: Bitmap?) {
                 canGoBack = view?.canGoBack() == true
+                view?.let { applyWebDarkMode(it, currentDark) }
+            }
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                view?.let { applyWebDarkMode(it, currentDark) }
             }
             override fun onPageFinished(view: WebView?, loadedUrl: String?) {
                 canGoBack = view?.canGoBack() == true
                 progress = 100
+                view?.let { applyWebDarkMode(it, currentDark) }
             }
         }
     }
@@ -234,11 +285,15 @@ internal fun BrowserWebTab(
         cache.obtain(url) { wv ->
             runCatching { vm.syncCookiesToWebView() }
             bind(wv)
+            if (adaptDark) applyWebDarkMode(wv, useDark)
         }.also { wv ->
             bind(wv)
             if (wv.canGoBack()) canGoBack = true
             detachForReuse(wv)
         }
+    }
+    LaunchedEffect(useDark, webView) {
+        if (adaptDark) applyWebDarkMode(webView, useDark)
     }
     BackHandler(enabled = canGoBack) {
         if (webView.canGoBack()) webView.goBack() else canGoBack = false
