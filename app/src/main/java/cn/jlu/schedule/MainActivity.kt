@@ -48,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -172,12 +173,17 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
             var pagerSwipeEnabled by remember { mutableStateOf(true) }
             val pagerSwipeController = remember { { enabled: Boolean -> pagerSwipeEnabled = enabled } }
             LaunchedEffect(pagerState) {
-                snapshotFlow { pagerState.settledPage }.distinctUntilChanged().collect { page ->
-                    if (tab != page) tab = page
-                }
+                // 仅在滚动完全结束时同步选中项，避免动画/拖动过程中的中间状态把 tab 反向改回上一页
+                snapshotFlow { if (pagerState.isScrollInProgress) -1 else pagerState.currentPage }
+                    .distinctUntilChanged()
+                    .collect { page ->
+                        if (page in items.indices && tab != page) tab = page
+                    }
             }
             LaunchedEffect(tab) {
-                if (pagerState.currentPage != tab || pagerState.currentPageOffsetFraction != 0f) {
+                if (tab in items.indices &&
+                    (pagerState.currentPage != tab || pagerState.currentPageOffsetFraction != 0f || pagerState.isScrollInProgress)
+                ) {
                     pagerState.animateScrollToPage(tab)
                 }
             }
@@ -188,7 +194,7 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                     if (showBottomBar) {
                         Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
                             Row(
-                                Modifier.fillMaxWidth().navigationBarsPadding().height(64.dp),
+                                Modifier.fillMaxWidth().navigationBarsPadding().height(64.dp).clipToBounds(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 items.forEach { (label, icon, index) ->
