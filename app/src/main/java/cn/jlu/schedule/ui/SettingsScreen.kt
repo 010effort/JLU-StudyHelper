@@ -467,7 +467,7 @@ fun SettingsScreen(vm: MainViewModel, onOpenLogin: () -> Unit) {
         SectionCard(title = "数据与备份") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
-                    onClick = { shareText(context, "StudyHelper 备份", vm.exportBackup(), "application/json") },
+                    onClick = { shareText(context, "jlu学习助手 备份", vm.exportBackup(), "application/json") },
                     contentPadding = compact,
                     modifier = Modifier.weight(1f)
                 ) { Text("导出备份") }
@@ -482,7 +482,7 @@ fun SettingsScreen(vm: MainViewModel, onOpenLogin: () -> Unit) {
         }
 
         SectionCard(title = "关于") {
-            Text("StudyHelper", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text("jlu学习助手", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             Text("版本 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(2.dp))
             Text(

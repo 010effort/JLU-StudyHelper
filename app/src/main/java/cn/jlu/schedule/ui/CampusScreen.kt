@@ -3,9 +3,11 @@ package cn.jlu.schedule.ui
 import android.app.DatePickerDialog
 import android.annotation.SuppressLint
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -29,11 +31,12 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,19 +59,84 @@ import java.time.LocalDate
 @Composable
 fun CampusScreen(vm: MainViewModel) {
     var tab by rememberSaveable { mutableStateOf(0) }
-    val titles = listOf("空闲教室", "教材", "教材评价", "教师评教")
+    val titles = listOf("空闲教室", "教材", "教材评价", "教师评教", "图书馆", "智慧学工")
     Column(Modifier.fillMaxSize()) {
-        TabRow(selectedTabIndex = tab) {
+        ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
             titles.forEachIndexed { i, t ->
-                Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) })
+                Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t, maxLines = 1) })
             }
         }
         when (tab) {
             0 -> ClassroomTab(vm)
             1 -> TextbookTab(vm)
             2 -> TextbookEvalTab(vm)
-            else -> TeachingEvalTab(vm)
+            3 -> TeachingEvalTab(vm)
+            4 -> BrowserWebTab(vm, "图书馆预约", "https://libseat.jlu.edu.cn/")
+            else -> BrowserWebTab(vm, "智慧学工", "https://zhxg.jlu.edu.cn/mstudent/home/appcenter")
         }
+    }
+}
+
+/** 通用内嵌浏览器页面：直接展示学校网站（图书馆预约 / 智慧学工），支持刷新、返回首页与网页内后退。 */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun BrowserWebTab(vm: MainViewModel, title: String, url: String) {
+    val context = LocalContext.current
+    var progress by remember { mutableStateOf(0) }
+    var canGoBack by remember { mutableStateOf(false) }
+    val webView = remember(url) {
+        WebView(context).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.databaseEnabled = true
+            settings.useWideViewPort = true
+            settings.loadWithOverviewMode = true
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            settings.javaScriptCanOpenWindowsAutomatically = true
+            settings.setSupportMultipleWindows(false)
+            val cm = CookieManager.getInstance()
+            cm.setAcceptCookie(true)
+            cm.setAcceptThirdPartyCookies(this, true)
+            webChromeClient = object : WebChromeClient() {
+                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                    progress = newProgress
+                }
+            }
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, loadedUrl: String?) {
+                    canGoBack = view?.canGoBack() == true
+                    progress = 100
+                }
+            }
+            runCatching { vm.syncCookiesToWebView() }
+            loadUrl(url)
+        }
+    }
+    DisposableEffect(webView) {
+        onDispose {
+            runCatching {
+                webView.stopLoading()
+                webView.destroy()
+            }
+        }
+    }
+    BackHandler(enabled = canGoBack) {
+        if (webView.canGoBack()) webView.goBack() else canGoBack = false
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            if (progress in 1..99) {
+                Text("$progress%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            OutlinedButton(onClick = { webView.reload() }) { Text("刷新") }
+            OutlinedButton(onClick = { webView.loadUrl(url) }) { Text("首页") }
+        }
+        AndroidView(factory = { webView }, modifier = Modifier.fillMaxWidth().weight(1f))
     }
 }
 

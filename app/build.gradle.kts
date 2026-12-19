@@ -17,11 +17,11 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "cn.jlu.schedule"
+        applicationId = "cn.jlu.studyhelper"
         minSdk = 26
         targetSdk = 36
-        versionCode = 52
-        versionName = "1.5.26"
+        versionCode = 54
+        versionName = "1.5.28"
     }
 
     signingConfigs {
