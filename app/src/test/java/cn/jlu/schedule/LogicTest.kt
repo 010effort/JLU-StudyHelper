@@ -522,6 +522,17 @@ class LogicTest {
         assertEquals("https://csw.jlu.edu.cn/", src.listUrl)
     }
 
+    @Test fun sportsVenueParamsAndUserIdParsing() {
+        val defaults = SettingsData()
+        assertEquals("26", defaults.sportsClubId)
+        val parse = { s: String -> cn.jlu.schedule.ui.normalizeSportsUserId(s) }
+        assertEquals("abc123", parse("https://ss.jlu.edu.cn/easyserpApp/index.html#/branch?clubId=26&userId=abc123"))
+        assertEquals("abc123", parse("https://ss.jlu.edu.cn/easyserpApp/index.html#/branch?userId=abc123&clubId=26"))
+        assertEquals("abc123", parse("https://ss.jlu.edu.cn/easyserpApp/index.html#/branch/abc123"))
+        assertEquals("plain-code", parse("  plain-code  "))
+        assertEquals("", parse(""))
+    }
+
     @Test fun widgetTodayItemsCombineCoursesExamAndEvents() {
         val u = Fixtures.userData().copy(
             events = listOf(

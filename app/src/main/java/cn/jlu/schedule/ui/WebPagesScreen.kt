@@ -74,6 +74,7 @@ class WebPageCache(private val context: android.content.Context) {
     fun clear() {
         views.values.forEach { wv ->
             runCatching {
+                (wv.parent as? ViewGroup)?.removeView(wv)
                 wv.stopLoading()
                 wv.destroy()
             }
@@ -106,7 +107,7 @@ private fun sportsVenueUrl(clubId: String, userId: String): String =
     "https://ss.jlu.edu.cn/easyserpApp/index.html#/branch?clubId=${Uri.encode(clubId.trim())}&userId=${Uri.encode(userId.trim())}"
 
 /** 支持直接粘贴企业微信复制链接，自动提取链接最后部分的 userId。 */
-private fun normalizeSportsUserId(raw: String): String {
+internal fun normalizeSportsUserId(raw: String): String {
     val s = raw.trim()
     if (s.isBlank()) return ""
     Regex("[?&#]userId=([^&#\\s]+)").find(s)?.let { m ->
@@ -117,6 +118,14 @@ private fun normalizeSportsUserId(raw: String): String {
         return runCatching { Uri.decode(tail) }.getOrDefault(tail)
     }
     return s
+}
+
+private fun detachForReuse(wv: WebView) {
+    (wv.parent as? ViewGroup)?.removeView(wv)
+    wv.layoutParams = ViewGroup.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT
+    )
 }
 
 /** 体育场馆预约：clubId 固定为 26，userId 填写企业微信获取的码，可修改并保存。 */
@@ -227,7 +236,7 @@ private fun BrowserWebTab(
         }.also { wv ->
             bind(wv)
             if (wv.canGoBack()) canGoBack = true
-            (wv.parent as? ViewGroup)?.removeView(wv)
+            detachForReuse(wv)
         }
     }
     BackHandler(enabled = canGoBack) {
@@ -252,7 +261,7 @@ private fun BrowserWebTab(
         key(webView) {
             AndroidView(
                 factory = {
-                    (webView.parent as? ViewGroup)?.removeView(webView)
+                    detachForReuse(webView)
                     webView
                 },
                 modifier = Modifier.fillMaxWidth().weight(1f)
