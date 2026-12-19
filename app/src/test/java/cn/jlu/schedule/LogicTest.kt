@@ -533,6 +533,19 @@ class LogicTest {
         assertEquals("", parse(""))
     }
 
+    @Test fun librarySeatReservationConflictDetection() {
+        val existing = listOf(
+            cn.jlu.schedule.data.LibrarySeatReservation(
+                id = "1", user = "张三", startTime = "2026-12-19 14:00:00", endTime = "2026-12-19 16:00:00", status = "IN_USE"
+            )
+        )
+        assertTrue(cn.jlu.schedule.data.librarySeatReservationConflicts(existing, "2026-12-19", "15:00", "17:00"))
+        assertTrue(cn.jlu.schedule.data.librarySeatReservationConflicts(existing, "2026-12-19", "13:00", "14:30"))
+        assertFalse(cn.jlu.schedule.data.librarySeatReservationConflicts(existing, "2026-12-19", "16:00", "18:00"))
+        assertFalse(cn.jlu.schedule.data.librarySeatReservationConflicts(existing, "2026-12-19", "12:00", "14:00"))
+        assertFalse(cn.jlu.schedule.data.librarySeatReservationConflicts(existing, "2026-12-20", "14:30", "15:30"))
+    }
+
     @Test fun widgetDayItemsSupportDateOffset() {
         val u = Fixtures.userData()
         val examDay = cn.jlu.schedule.widget.ScheduleWidgetData.itemsForDate(u, SettingsData(), LocalDate.of(2026, 9, 10))

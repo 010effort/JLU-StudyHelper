@@ -73,6 +73,42 @@ data class LibraryReservation(
     val resourcePath: String
 )
 
+data class LibrarySeatReservation(
+    val id: String,
+    val user: String,
+    val startTime: String,
+    val endTime: String,
+    val time: String = "",
+    val status: String = ""
+)
+
+fun parseLibraryDateTime(text: String): java.time.LocalDateTime? {
+    val t = text.trim()
+    val m = Regex("(\\d{4})-(\\d{1,2})-(\\d{1,2})[ T](\\d{1,2}):(\\d{2})").find(t) ?: return null
+    return runCatching {
+        java.time.LocalDateTime.of(
+            m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt(),
+            m.groupValues[4].toInt(), m.groupValues[5].toInt()
+        )
+    }.getOrNull()
+}
+
+/** 判断所选时段是否与座位已有预约冲突（半空闲座位选择时提示并阻止重复预约）。 */
+fun librarySeatReservationConflicts(
+    reservations: List<LibrarySeatReservation>,
+    date: String,
+    startTime: String,
+    endTime: String
+): Boolean {
+    val selStart = parseLibraryDateTime("$date $startTime") ?: return false
+    val selEnd = parseLibraryDateTime("$date $endTime") ?: return false
+    return reservations.any { r ->
+        val rs = parseLibraryDateTime(r.startTime) ?: return@any false
+        val re = parseLibraryDateTime(r.endTime) ?: return@any false
+        rs.isBefore(selEnd) && re.isAfter(selStart)
+    }
+}
+
 class LibraryAuthExpiredException(message: String = "图书馆登录已过期，请重新登录") : Exception(message)
 
 /** 吉林大学图书馆座位预约系统（libseat.jlu.edu.cn）原生客户端。 */
@@ -249,6 +285,26 @@ class LibrarySeatClient(context: Context) {
     }
 
     // ---------------- 预约 ----------------
+
+    suspend fun fetchSeatReservations(auth: LibraryAuth, seatId: Int, date: String): List<LibrarySeatReservation> =
+        withContext(Dispatchers.IO) {
+            val res = apiGet("/seats/$seatId/reservations?date=${Uri.encode(date)}", auth)
+            listFrom(res).mapNotNull { o ->
+                val start = strOf(o, "startTime")
+                val end = strOf(o, "endTime")
+                val user = strOf(o, "user", "userName", "name", "nickname", "studentName")
+                val id = strOf(o, "id", "reservationId")
+                if (start.isBlank() && end.isBlank() && strOf(o, "time").isBlank()) return@mapNotNull null
+                LibrarySeatReservation(
+                    id = id,
+                    user = user,
+                    startTime = start,
+                    endTime = end,
+                    time = strOf(o, "time"),
+                    status = strOf(o, "status")
+                )
+            }.sortedBy { it.startTime }
+        }
 
     suspend fun fetchActiveReservations(auth: LibraryAuth): List<LibraryReservation> = withContext(Dispatchers.IO) {
         listFrom(apiGet("/users/reservations/active", auth)).mapNotNull { o ->

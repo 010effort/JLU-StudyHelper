@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,6 +54,9 @@ import cn.jlu.schedule.data.LibraryReservation
 import cn.jlu.schedule.data.LibraryRoom
 import cn.jlu.schedule.data.LibrarySeat
 import cn.jlu.schedule.data.LibrarySeatClient
+import cn.jlu.schedule.data.LibrarySeatReservation
+import cn.jlu.schedule.data.librarySeatReservationConflicts
+import cn.jlu.schedule.data.parseLibraryDateTime
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -392,6 +396,10 @@ private fun LibraryRoomDetail(
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var confirmReserve by remember { mutableStateOf(false) }
+    var halfSeat by remember { mutableStateOf<LibrarySeat?>(null) }
+    var seatReservations by remember { mutableStateOf<List<LibrarySeatReservation>>(emptyList()) }
+    var reservationsLoading by remember { mutableStateOf(false) }
+    var reservationsError by remember { mutableStateOf("") }
 
     fun handleError(e: Throwable) {
         if (e is LibraryAuthExpiredException) onExpired() else error = e.message ?: "请求失败"
@@ -417,6 +425,7 @@ private fun LibraryRoomDetail(
             date = LocalDate.of(y, m + 1, d).toString()
             seatsLoaded = false
             selectedSeat = null
+            halfSeat = null
         }, init.year, init.monthValue - 1, init.dayOfMonth).show()
     }
 
@@ -426,6 +435,7 @@ private fun LibraryRoomDetail(
             onChange(hmOf(h * 60 + min))
             seatsLoaded = false
             selectedSeat = null
+            halfSeat = null
         }, m / 60, m % 60, true).show()
     }
 
@@ -526,7 +536,29 @@ private fun LibraryRoomDetail(
                                                     .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(5.dp)) else Modifier)
                                                     .clickable(enabled = canSelect) {
                                                         selectedSeat = seat
-                                                        confirmReserve = true
+                                                        if (seat.status == "HALF_OCCUPIED") {
+                                                            halfSeat = seat
+                                                            seatReservations = emptyList()
+                                                            reservationsError = ""
+                                                            reservationsLoading = true
+                                                            scope.launch {
+                                                                runCatching { client.fetchSeatReservations(auth, seat.id, date) }
+                                                                    .onSuccess { list ->
+                                                                        val now = LocalDateTime.now()
+                                                                        seatReservations = list.filter { r ->
+                                                                            val end = parseLibraryDateTime(r.endTime)
+                                                                            end == null || end.isAfter(now)
+                                                                        }
+                                                                    }
+                                                                    .onFailure { e ->
+                                                                        if (e is LibraryAuthExpiredException) onExpired()
+                                                                        else reservationsError = e.message ?: "已有预约查询失败"
+                                                                    }
+                                                                reservationsLoading = false
+                                                            }
+                                                        } else {
+                                                            confirmReserve = true
+                                                        }
                                                     },
                                                 contentAlignment = Alignment.Center
                                             ) {
@@ -547,6 +579,69 @@ private fun LibraryRoomDetail(
     }
 
     val chosen = selectedSeat
+    val half = halfSeat
+    if (half != null) {
+        val conflict = !reservationsLoading && seatReservations.isNotEmpty() &&
+            librarySeatReservationConflicts(seatReservations, date, startTime, endTime)
+        AlertDialog(
+            onDismissRequest = { halfSeat = null },
+            title = { Text("座位 ${half.name} 已有预约") },
+            text = {
+                Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("$date $startTime-$endTime", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (reservationsLoading) {
+                        Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.Center) {
+                            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                        }
+                    } else if (reservationsError.isNotBlank()) {
+                        Text(reservationsError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = {
+                            reservationsError = ""
+                            reservationsLoading = true
+                            scope.launch {
+                                runCatching { client.fetchSeatReservations(auth, half.id, date) }
+                                    .onSuccess { list ->
+                                        val now = LocalDateTime.now()
+                                        seatReservations = list.filter { r ->
+                                            val end = parseLibraryDateTime(r.endTime)
+                                            end == null || end.isAfter(now)
+                                        }
+                                    }
+                                    .onFailure { e ->
+                                        if (e is LibraryAuthExpiredException) onExpired()
+                                        else reservationsError = e.message ?: "已有预约查询失败"
+                                    }
+                                reservationsLoading = false
+                            }
+                        }) { Text("重试") }
+                    } else if (seatReservations.isEmpty()) {
+                        Text("该日期暂无已有预约", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        seatReservations.forEach { r ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(r.user.ifBlank { "已预约" }, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                Text(reservationTimeText(r), style = MaterialTheme.typography.bodySmall)
+                                Text(reservationStatusLabel(r.status), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                        if (conflict) {
+                            Text("当前时段与已有预约冲突，请关闭后调整时间并重新查询座位", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !reservationsLoading && !conflict && reservationsError.isBlank(),
+                    onClick = {
+                        halfSeat = null
+                        confirmReserve = true
+                    }
+                ) { Text("预约该座位") }
+            },
+            dismissButton = { TextButton(onClick = { halfSeat = null }) { Text("关闭") } }
+        )
+    }
     if (confirmReserve && chosen != null) {
         AlertDialog(
             onDismissRequest = { confirmReserve = false },
@@ -585,4 +680,29 @@ private fun LegendDot(color: Color, label: String) {
         Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(color))
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+private fun shortClock(text: String): String {
+    val m = Regex("(\\d{1,2}):(\\d{2})").find(text) ?: return ""
+    return "%02d:%s".format(m.groupValues[1].toIntOrNull() ?: 0, m.groupValues[2])
+}
+
+private fun reservationTimeText(r: LibrarySeatReservation): String {
+    if (r.time.isNotBlank()) return r.time
+    val s = shortClock(r.startTime)
+    val e = shortClock(r.endTime)
+    return when {
+        s.isNotBlank() && e.isNotBlank() -> "$s-$e"
+        s.isNotBlank() -> s
+        else -> r.endTime
+    }
+}
+
+private fun reservationStatusLabel(status: String): String = when (status.uppercase()) {
+    "IN_USE" -> "使用中"
+    "RESERVED" -> "已预约"
+    "FINISHED" -> "已结束"
+    "CANCELED", "CANCELLED" -> "已取消"
+    "PENDING", "APPLIED" -> "待审批"
+    else -> status
 }
