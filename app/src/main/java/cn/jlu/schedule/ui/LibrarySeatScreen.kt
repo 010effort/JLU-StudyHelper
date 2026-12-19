@@ -5,6 +5,7 @@ import android.app.TimePickerDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,8 +32,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,9 +45,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.jlu.schedule.MainViewModel
@@ -400,6 +411,17 @@ private fun LibraryRoomDetail(
     var seatReservations by remember { mutableStateOf<List<LibrarySeatReservation>>(emptyList()) }
     var reservationsLoading by remember { mutableStateOf(false) }
     var reservationsError by remember { mutableStateOf("") }
+    var mapZoom by remember { mutableFloatStateOf(1f) }
+    var mapOffset by remember { mutableStateOf(Offset.Zero) }
+    var mapViewportSize by remember { mutableStateOf(IntSize.Zero) }
+    val setPagerSwipe = LocalPagerSwipeController.current
+    DisposableEffect(Unit) {
+        onDispose { setPagerSwipe?.invoke(true) }
+    }
+    LaunchedEffect(seats) {
+        mapZoom = 1f
+        mapOffset = Offset.Zero
+    }
 
     fun handleError(e: Throwable) {
         if (e is LibraryAuthExpiredException) onExpired() else error = e.message ?: "请求失败"
@@ -512,60 +534,147 @@ private fun LibraryRoomDetail(
                 if (seatList.isEmpty()) {
                     Text("未获取到座位数据", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
-                    Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                        Column {
-                            for (y in 0..maxY) {
-                                Row {
-                                    for (x in 0..maxX) {
-                                        val seat = seatMap[x to y]
-                                        if (seat != null) {
-                                            val canSelect = seat.enabled && seat.status != "OCCUPIED"
-                                            val color = when {
-                                                !seat.enabled -> Color(0xFF9E9E9E)
-                                                seat.status == "OCCUPIED" -> Color(0xFFD84315)
-                                                seat.status == "HALF_OCCUPIED" -> Color(0xFFC27A32)
-                                                else -> Color(0xFF3C8F6E)
-                                            }
-                                            val selected = selectedSeat?.id == seat.id
-                                            Box(
-                                                Modifier
-                                                    .size(36.dp)
-                                                    .padding(2.dp)
-                                                    .clip(RoundedCornerShape(5.dp))
-                                                    .background(color)
-                                                    .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(5.dp)) else Modifier)
-                                                    .clickable(enabled = canSelect) {
-                                                        selectedSeat = seat
-                                                        if (seat.status == "HALF_OCCUPIED") {
-                                                            halfSeat = seat
-                                                            seatReservations = emptyList()
-                                                            reservationsError = ""
-                                                            reservationsLoading = true
-                                                            scope.launch {
-                                                                runCatching { client.fetchSeatReservations(auth, seat.id, date) }
-                                                                    .onSuccess { list ->
-                                                                        val now = LocalDateTime.now()
-                                                                        seatReservations = list.filter { r ->
-                                                                            val end = parseLibraryDateTime(r.endTime)
-                                                                            end == null || end.isAfter(now)
+                    val gridWidth = ((maxX + 1) * 36).dp
+                    val gridHeight = ((maxY + 1) * 36).dp
+                    val viewportHeight = when {
+                        gridHeight > 420.dp -> 420.dp
+                        gridHeight < 240.dp -> 240.dp
+                        else -> gridHeight
+                    }
+                    val density = LocalDensity.current
+                    val contentWidthPx = with(density) { gridWidth.toPx() }
+                    val contentHeightPx = with(density) { gridHeight.toPx() }
+                    val clampOffset: (Offset, Float) -> Offset = { off, z ->
+                        val minX = (mapViewportSize.width - contentWidthPx * z).coerceAtMost(0f)
+                        val minY = (mapViewportSize.height - contentHeightPx * z).coerceAtMost(0f)
+                        Offset(off.x.coerceIn(minX, 0f), off.y.coerceIn(minY, 0f))
+                    }
+                    val changeZoom: (Float) -> Unit = { factor ->
+                        val old = mapZoom
+                        val next = (old * factor).coerceIn(0.6f, 3f)
+                        val cx = mapViewportSize.width / 2f
+                        val cy = mapViewportSize.height / 2f
+                        val adjusted = Offset(
+                            cx - (cx - mapOffset.x) * (next / old),
+                            cy - (cy - mapOffset.y) * (next / old)
+                        )
+                        mapZoom = next
+                        mapOffset = clampOffset(adjusted, next)
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "双指缩放 · 拖动查看",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text("${(mapZoom * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(onClick = { changeZoom(0.8f) }) { Text("－") }
+                        TextButton(onClick = { changeZoom(1.25f) }) { Text("＋") }
+                        TextButton(onClick = { mapZoom = 1f; mapOffset = Offset.Zero }) { Text("重置") }
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(viewportHeight)
+                            .clipToBounds()
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+                            .onSizeChanged { mapViewportSize = it }
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    var locked = false
+                                    while (true) {
+                                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                        val pressed = event.changes.any { it.pressed }
+                                        if (pressed && !locked) {
+                                            locked = true
+                                            setPagerSwipe?.invoke(false)
+                                        } else if (!pressed && locked) {
+                                            locked = false
+                                            setPagerSwipe?.invoke(true)
+                                        }
+                                    }
+                                }
+                            }
+                            .pointerInput(Unit) {
+                                detectTransformGestures { centroid, pan, gestureZoom, _ ->
+                                    val old = mapZoom
+                                    val next = (old * gestureZoom).coerceIn(0.6f, 3f)
+                                    val adjusted = Offset(
+                                        centroid.x - (centroid.x - mapOffset.x) * (next / old),
+                                        centroid.y - (centroid.y - mapOffset.y) * (next / old)
+                                    ) + pan
+                                    mapZoom = next
+                                    mapOffset = clampOffset(adjusted, next)
+                                }
+                            }
+                    ) {
+                        Box(
+                            Modifier
+                                .width(gridWidth)
+                                .height(gridHeight)
+                                .graphicsLayer {
+                                    scaleX = mapZoom
+                                    scaleY = mapZoom
+                                    translationX = mapOffset.x
+                                    translationY = mapOffset.y
+                                    transformOrigin = TransformOrigin(0f, 0f)
+                                }
+                        ) {
+                            Column {
+                                for (y in 0..maxY) {
+                                    Row {
+                                        for (x in 0..maxX) {
+                                            val seat = seatMap[x to y]
+                                            if (seat != null) {
+                                                val canSelect = seat.enabled && seat.status != "OCCUPIED"
+                                                val color = when {
+                                                    !seat.enabled -> Color(0xFF9E9E9E)
+                                                    seat.status == "OCCUPIED" -> Color(0xFFD84315)
+                                                    seat.status == "HALF_OCCUPIED" -> Color(0xFFC27A32)
+                                                    else -> Color(0xFF3C8F6E)
+                                                }
+                                                val selected = selectedSeat?.id == seat.id
+                                                Box(
+                                                    Modifier
+                                                        .size(36.dp)
+                                                        .padding(2.dp)
+                                                        .clip(RoundedCornerShape(5.dp))
+                                                        .background(color)
+                                                        .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(5.dp)) else Modifier)
+                                                        .clickable(enabled = canSelect) {
+                                                            selectedSeat = seat
+                                                            if (seat.status == "HALF_OCCUPIED") {
+                                                                halfSeat = seat
+                                                                seatReservations = emptyList()
+                                                                reservationsError = ""
+                                                                reservationsLoading = true
+                                                                scope.launch {
+                                                                    runCatching { client.fetchSeatReservations(auth, seat.id, date) }
+                                                                        .onSuccess { list ->
+                                                                            val now = LocalDateTime.now()
+                                                                            seatReservations = list.filter { r ->
+                                                                                val end = parseLibraryDateTime(r.endTime)
+                                                                                end == null || end.isAfter(now)
+                                                                            }
                                                                         }
-                                                                    }
-                                                                    .onFailure { e ->
-                                                                        if (e is LibraryAuthExpiredException) onExpired()
-                                                                        else reservationsError = e.message ?: "已有预约查询失败"
-                                                                    }
-                                                                reservationsLoading = false
+                                                                        .onFailure { e ->
+                                                                            if (e is LibraryAuthExpiredException) onExpired()
+                                                                            else reservationsError = e.message ?: "已有预约查询失败"
+                                                                        }
+                                                                    reservationsLoading = false
+                                                                }
+                                                            } else {
+                                                                confirmReserve = true
                                                             }
-                                                        } else {
-                                                            confirmReserve = true
-                                                        }
-                                                    },
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(seat.name.take(4), color = Color.White, fontSize = 9.sp, maxLines = 1)
+                                                        },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(seat.name.take(4), color = Color.White, fontSize = 9.sp, maxLines = 1)
+                                                }
+                                            } else {
+                                                Spacer(Modifier.size(36.dp))
                                             }
-                                        } else {
-                                            Spacer(Modifier.size(36.dp))
                                         }
                                     }
                                 }

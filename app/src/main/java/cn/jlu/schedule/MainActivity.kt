@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.runtime.CompositionLocalProvider
+import cn.jlu.schedule.ui.LocalPagerSwipeController
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -157,6 +159,8 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                 Triple("我的", Icons.Default.Person, 5)
             )
             val pagerState = rememberPagerState(initialPage = tab, pageCount = { items.size })
+            var pagerSwipeEnabled by remember { mutableStateOf(true) }
+            val pagerSwipeController = remember { { enabled: Boolean -> pagerSwipeEnabled = enabled } }
             LaunchedEffect(pagerState) {
                 snapshotFlow { pagerState.currentPage }.distinctUntilChanged().collect { page ->
                     if (tab != page) tab = page
@@ -204,21 +208,24 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                             }
                     ) {
                         // 左右滑动可在日历 / 学业 / 校园 / 通知 / 我的之间快速切换
-                        HorizontalPager(
-                            state = pagerState,
-                            modifier = Modifier.fillMaxSize(),
-                            key = { it }
-                        ) { page ->
-                            when (page) {
-                                0 -> CalendarScreen(vm)
-                                1 -> AcademicHubScreen(vm)
-                                2 -> CampusScreen(vm)
-                                3 -> WebPagesScreen(vm, webPageCache)
-                                4 -> NoticesScreen(vm) { n ->
-                                    detailNoticeId = n.id
-                                    vm.openNotice(n)
+                        CompositionLocalProvider(LocalPagerSwipeController provides pagerSwipeController) {
+                            HorizontalPager(
+                                state = pagerState,
+                                modifier = Modifier.fillMaxSize(),
+                                userScrollEnabled = pagerSwipeEnabled,
+                                key = { it }
+                            ) { page ->
+                                when (page) {
+                                    0 -> CalendarScreen(vm)
+                                    1 -> AcademicHubScreen(vm)
+                                    2 -> CampusScreen(vm)
+                                    3 -> WebPagesScreen(vm, webPageCache)
+                                    4 -> NoticesScreen(vm) { n ->
+                                        detailNoticeId = n.id
+                                        vm.openNotice(n)
+                                    }
+                                    else -> SettingsScreen(vm, onOpenLogin = { showLogin = true })
                                 }
-                                else -> SettingsScreen(vm, onOpenLogin = { showLogin = true })
                             }
                         }
                     }
