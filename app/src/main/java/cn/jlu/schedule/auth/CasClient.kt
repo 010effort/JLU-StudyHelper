@@ -514,12 +514,21 @@ class CasClient(context: Context) {
         if (host == IEDU_HOST) {
             return PrimaryLoginResult.Success(finalUrl)
         }
-        if (isSecondFactorPage(html)) {
+        val secondFactor = isSecondFactorPage(html)
+        val err = extractError(html)
+        if (err != null && (isCredentialError(err) || !secondFactor)) {
+            return PrimaryLoginResult.Error(err)
+        }
+        // 错密响应可能是脚本/弹窗或隐藏字段里的文案，显式命中时直接报错，不能停留在二次认证页
+        if (!secondFactor) {
+            val credentialError = credentialErrorFromHtml(html)
+            if (credentialError != null) return PrimaryLoginResult.Error(credentialError)
+        }
+        if (secondFactor) {
             val parsed = sessionFromPage(html) ?: fallbackSession
             return PrimaryLoginResult.NeedSecondFactor(parsed.lt, parsed.execution, parsed.postUrl)
         }
-        val err = extractError(html)
-        if (err != null) return PrimaryLoginResult.Error(err)
+        if (hasLoginForm(html)) return PrimaryLoginResult.Error("账号或密码错误，请检查后重试（账号请使用邮箱前缀）")
         if (host == "cas.jlu.edu.cn") return PrimaryLoginResult.Error("登录失败，请检查账号或密码（或页面需要额外验证）")
         return PrimaryLoginResult.Error("未能进入教务门户（当前：$host）")
     }
@@ -727,8 +736,39 @@ class CasClient(context: Context) {
         return LoginSession(lt, execution, postUrl)
     }
 
-    private fun isSecondFactorPage(html: String): Boolean =
-        html.contains("WxCode") || html.contains("recheckcode") || html.contains("微信验证码") || html.contains("二次认证")
+    private fun isSecondFactorPage(html: String): Boolean {
+        if (Regex("name\\s*=\\s*[\"']WxCode[\"']", RegexOption.IGNORE_CASE).containsMatchIn(html)) return true
+        if (html.contains("id=\"WxCode\"", ignoreCase = true) || html.contains("id='WxCode'", ignoreCase = true)) return true
+        // 账号密码登录页本身可能带验证码相关脚本字样，存在登录表单时不能判定为二次认证页
+        if (hasLoginForm(html)) return false
+        return html.contains("recheckcode", ignoreCase = true) ||
+            html.contains("二次认证") ||
+            html.contains("微信验证码")
+    }
+
+    private fun hasLoginForm(html: String): Boolean =
+        html.contains("id=\"loginForm\"", ignoreCase = true) ||
+            html.contains("id='loginForm'", ignoreCase = true) ||
+            html.contains("id=\"loginform\"", ignoreCase = true) ||
+            html.contains("id='loginform'", ignoreCase = true)
+
+    private fun isCredentialError(message: String): Boolean {
+        val markers = listOf(
+            "用户名密码错误", "用户名或密码错误", "账号或密码错误", "账号密码错误", "用户名或密码有误", "账号或密码有误",
+            "密码错误", "密码有误", "账号不能为空", "密码不能为空", "账号已锁定", "用户名不存在", "账号不存在"
+        )
+        return markers.any { message.contains(it) }
+    }
+
+    private fun credentialErrorFromHtml(html: String): String? {
+        val markers = listOf(
+            "用户名密码错误", "用户名或密码错误", "账号或密码错误", "账号密码错误", "用户名或密码有误", "账号或密码有误",
+            "密码错误", "密码有误"
+        )
+        if (markers.none { html.contains(it) }) return null
+        val detail = extractError(html)?.takeIf { isCredentialError(it) }
+        return detail ?: "账号或密码错误，请检查后重试（账号请使用邮箱前缀）"
+    }
 
     private fun looksLikeLoginPage(finalUrl: String, html: String): Boolean {
         val host = finalUrl.toHttpUrlOrNull()?.host.orEmpty()
@@ -744,7 +784,7 @@ class CasClient(context: Context) {
         val err = doc?.getElementById("errormsg")?.text()?.trim().orEmpty()
         if (err.isNotBlank() && err != "请输入正确信息") return err
         val patterns = listOf(
-            "用户名密码错误", "用户名或密码错误", "账号或密码错误", "用户名或密码有误", "账号或密码有误",
+            "用户名密码错误", "用户名或密码错误", "账号或密码错误", "账号密码错误", "用户名或密码有误", "账号或密码有误",
             "密码错误", "密码有误", "账号不能为空", "密码不能为空", "验证码错误", "验证码已失效", "验证码为空",
             "图形验证码错误", "账号已锁定", "请勿重复获取", "验证码发送失败"
         )

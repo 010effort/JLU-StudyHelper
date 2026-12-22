@@ -13,6 +13,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -310,6 +311,9 @@ internal fun BrowserWebTab(
                 progress = 100
                 view?.let { applyWebDarkMode(it, currentDark) }
             }
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                canGoBack = view?.canGoBack() == true
+            }
         }
     }
 
@@ -336,15 +340,28 @@ internal fun BrowserWebTab(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1)
             if (progress in 1..99) {
                 Text("$progress%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            val compact = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
             if (onEditParams != null) {
-                OutlinedButton(onClick = onEditParams) { Text(editLabel) }
+                OutlinedButton(onClick = onEditParams, contentPadding = compact) { Text(editLabel) }
             }
-            OutlinedButton(onClick = { webView.reload() }) { Text("刷新") }
-            OutlinedButton(onClick = { webView.loadUrl(url) }) { Text("首页") }
+            OutlinedButton(
+                onClick = {
+                    if (webView.canGoBack()) {
+                        webView.goBack()
+                    } else if (webView.url != url) {
+                        webView.loadUrl(url)
+                    }
+                    canGoBack = webView.canGoBack()
+                },
+                enabled = canGoBack,
+                contentPadding = compact
+            ) { Text("返回") }
+            OutlinedButton(onClick = { webView.reload() }, contentPadding = compact) { Text("刷新") }
+            OutlinedButton(onClick = { webView.loadUrl(url); canGoBack = false }, contentPadding = compact) { Text("首页") }
         }
         key(webView) {
             AndroidView(

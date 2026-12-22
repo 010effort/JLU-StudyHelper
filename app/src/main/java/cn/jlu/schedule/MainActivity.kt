@@ -250,7 +250,8 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                             HorizontalPager(
                                 state = pagerState,
                                 modifier = Modifier.fillMaxSize(),
-                                userScrollEnabled = pagerSwipeEnabled,
+                                // 网页页签内 WebView 自身需要横向滑动，禁用左右滑动切页避免误触
+                                userScrollEnabled = pagerSwipeEnabled && tab != 3,
                                 key = { it }
                             ) { page ->
                                 when (page) {

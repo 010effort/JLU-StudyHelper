@@ -338,17 +338,27 @@ fun CalendarScreen(vm: MainViewModel) {
                                 isDone -> Modifier.background(ev.color.copy(alpha = 0.16f), shape)
                                     .border(1.dp, ev.color.copy(alpha = 0.45f), shape)
                                 ev.isExam || ev.start.isAfter(now) -> Modifier.background(ev.color, shape)
-                                else -> Modifier.background(
-                                    Brush.verticalGradient(
-                                        0f to ev.color,
-                                        fraction.coerceAtLeast(0.001f) to ev.color,
-                                        (fraction + 0.001f).coerceAtMost(0.999f) to ev.color.copy(alpha = 0.16f),
-                                        1f to ev.color.copy(alpha = 0.16f)
-                                    ), shape
-                                ).border(1.dp, ev.color.copy(alpha = 0.55f), shape)
+                                else -> {
+                                    // 上课中：已过时间部分从上方开始变为浅色（上方先空、下方后空），
+                                    // 刚上课时全实，临近下课时几乎全空
+                                    val empty = fraction.coerceIn(0f, 1f)
+                                    val light = ev.color.copy(alpha = 0.16f)
+                                    val stops = when {
+                                        empty <= 0.001f -> arrayOf(0f to ev.color, 1f to ev.color)
+                                        empty >= 0.999f -> arrayOf(0f to light, 1f to light)
+                                        else -> arrayOf(
+                                            0f to light,
+                                            empty to light,
+                                            (empty + 0.001f).coerceAtMost(0.999f) to ev.color,
+                                            1f to ev.color
+                                        )
+                                    }
+                                    Modifier.background(Brush.verticalGradient(*stops), shape)
+                                        .border(1.dp, ev.color.copy(alpha = 0.55f), shape)
+                                }
                             }
                             val onColor = !ev.cancelled && !isDone &&
-                                (ev.isExam || ev.start.isAfter(now) || (isOngoing && fraction >= 0.45f))
+                                (ev.isExam || ev.start.isAfter(now) || (isOngoing && fraction < 0.12f))
                             Column(
                                 Modifier
                                     .offset(x = laneW * lane.toFloat(), y = top)
