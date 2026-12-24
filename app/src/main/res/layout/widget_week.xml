@@ -166,21 +166,29 @@
             android:textSize="8sp" />
     </LinearLayout>
 
-    <LinearLayout
-        android:id="@+id/week_rows"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="1dp"
-        android:orientation="vertical" />
-
-    <TextView
-        android:id="@+id/week_empty"
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:gravity="center"
-        android:text="同步课表后显示周课表"
-        android:textColor="#64748B"
-        android:textSize="11sp"
-        android:visibility="gone" />
+        android:layout_marginTop="1dp"
+        android:layout_weight="1">
+
+        <ListView
+            android:id="@+id/week_list"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:cacheColorHint="@android:color/transparent"
+            android:divider="@null"
+            android:dividerHeight="0dp"
+            android:scrollbars="vertical" />
+
+        <TextView
+            android:id="@+id/week_empty"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:text="同步课表后显示周课表"
+            android:textColor="#64748B"
+            android:textSize="11sp"
+            android:visibility="gone" />
+    </FrameLayout>
 </LinearLayout>

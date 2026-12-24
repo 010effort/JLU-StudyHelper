@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -32,6 +33,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -44,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -56,11 +59,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.jlu.schedule.BuildConfig
 import cn.jlu.schedule.MainViewModel
+import cn.jlu.schedule.data.AppUpdater
 import cn.jlu.schedule.data.OemNotificationHelper
 import cn.jlu.schedule.data.ReminderScheduler
+import kotlinx.coroutines.launch
+import java.io.File
 import java.text.SimpleDateFormat
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -111,6 +118,90 @@ fun SettingsScreen(vm: MainViewModel, onOpenLogin: () -> Unit) {
     val sem = user.semesters.firstOrNull { it.id == user.currentSemesterId }
     val compact = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
     var pendingTestSeconds by remember { mutableStateOf<Int?>(null) }
+    val scope = rememberCoroutineScope()
+    var updateChecking by remember { mutableStateOf(false) }
+    var updateDownloading by remember { mutableStateOf(false) }
+    var updateInfo by remember { mutableStateOf<AppUpdater.UpdateInfo?>(null) }
+    var updateMessage by remember { mutableStateOf("") }
+    var updateProgress by remember { mutableStateOf(0) }
+    var downloadedApk by remember { mutableStateOf<File?>(null) }
+
+    fun installApk(file: File) {
+        if (!file.exists() || file.length() <= 0L) {
+            downloadedApk = null
+            updateMessage = "安装包不存在，请重新下载"
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            updateMessage = "请允许本应用安装未知应用，然后再次点击“安装更新”"
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            return
+        }
+        runCatching {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }.onFailure { updateMessage = "无法启动安装：${it.message ?: "未知错误"}" }
+    }
+
+    fun checkForUpdate() {
+        if (updateChecking || updateDownloading) return
+        updateChecking = true
+        updateInfo = null
+        downloadedApk = null
+        updateProgress = 0
+        updateMessage = "正在检查更新…"
+        scope.launch {
+            AppUpdater.checkForUpdate(BuildConfig.VERSION_NAME)
+                .onSuccess { info ->
+                    updateChecking = false
+                    if (info == null) {
+                        updateMessage = "当前已是最新版本"
+                    } else {
+                        updateInfo = info
+                        updateMessage = "发现新版本 v${info.versionName}"
+                    }
+                }
+                .onFailure {
+                    updateChecking = false
+                    updateMessage = it.message ?: "检查更新失败"
+                }
+        }
+    }
+
+    fun downloadOrInstallUpdate() {
+        val info = updateInfo ?: return
+        if (updateChecking || updateDownloading) return
+        val existing = downloadedApk
+        if (existing != null) {
+            installApk(existing)
+            return
+        }
+        updateDownloading = true
+        updateProgress = 0
+        updateMessage = "正在下载 v${info.versionName}…"
+        scope.launch {
+            val target = File(context.cacheDir, "updates/StudyHelper-v${info.versionName}.apk")
+            AppUpdater.downloadApk(info, target) { pct -> updateProgress = pct }
+                .onSuccess {
+                    downloadedApk = it
+                    updateProgress = 100
+                    updateMessage = "下载完成，点击“安装更新”"
+                }
+                .onFailure {
+                    updateMessage = it.message ?: "下载失败，请重试"
+                }
+            updateDownloading = false
+        }
+    }
     fun hasNotificationPermission(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -522,6 +613,47 @@ fun SettingsScreen(vm: MainViewModel, onOpenLogin: () -> Unit) {
         SectionCard(title = "关于") {
             Text("jlu学习助手", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             Text("版本 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { checkForUpdate() },
+                    enabled = !updateChecking && !updateDownloading,
+                    contentPadding = compact
+                ) { Text(if (updateChecking) "检查中…" else "检查更新") }
+                val info = updateInfo
+                if (info != null) {
+                    Button(
+                        onClick = { downloadOrInstallUpdate() },
+                        enabled = !updateChecking && !updateDownloading,
+                        contentPadding = compact
+                    ) { Text(if (downloadedApk != null) "安装更新" else "下载并安装") }
+                }
+            }
+            if (updateDownloading) {
+                Spacer(Modifier.height(4.dp))
+                LinearProgressIndicator(
+                    progress = { (updateProgress.coerceIn(0, 100)) / 100f },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("正在下载 ${updateProgress.coerceIn(0, 100)}%", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (updateMessage.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
+                Text(updateMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            }
+            val info = updateInfo
+            if (info != null) {
+                Spacer(Modifier.height(4.dp))
+                Text("新版本 v${info.versionName}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+                if (info.notes.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        info.notes.trim().take(600),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             Spacer(Modifier.height(2.dp))
             Text(
                 "作者：010effort",

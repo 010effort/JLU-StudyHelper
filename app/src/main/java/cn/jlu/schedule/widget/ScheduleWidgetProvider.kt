@@ -7,6 +7,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
 import cn.jlu.schedule.MainActivity
@@ -140,6 +141,10 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
         appWidgetIds.forEach { id -> updateWidget(context, appWidgetManager, id) }
     }
 
+    override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: android.os.Bundle) {
+        updateWidget(context, appWidgetManager, appWidgetId)
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         when (intent.action) {
@@ -208,19 +213,53 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             val date = LocalDate.now().plusDays(offset.toLong())
             val label = if (offset == 0) "今日 · ${ScheduleLogic.formatDate(date)}" else ScheduleLogic.formatDate(date)
             views.setTextViewText(R.id.widget_header, label)
-            val listIntent = Intent(appContext, ScheduleWidgetService::class.java).apply {
-                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
-                putExtra(EXTRA_WIDGET_ID, widgetId)
-            }
-            views.setRemoteAdapter(R.id.widget_list, listIntent)
-            views.setEmptyView(R.id.widget_list, R.id.widget_empty)
             val pending = openAppPendingIntent(appContext)
-            views.setPendingIntentTemplate(R.id.widget_list, pending)
+            views.setOnClickPendingIntent(R.id.widget_root, pending)
             views.setOnClickPendingIntent(R.id.widget_header, pending)
             views.setOnClickPendingIntent(R.id.widget_prev, actionPending(appContext, widgetId, ACTION_DAY_PREV, widgetId * 10 + 1))
             views.setOnClickPendingIntent(R.id.widget_next, actionPending(appContext, widgetId, ACTION_DAY_NEXT, widgetId * 10 + 2))
+
+            // 直接在当前 RemoteViews 中构建当日日程列表，避免 RemoteViewsService/ListView 绑定异常时一直显示加载中
+            val items = runCatching {
+                val app = appContext as? Application
+                val repo = app?.let { AppRepository.get(it) } ?: return@runCatching emptyList()
+                ScheduleWidgetData.itemsForDate(repo.user.value, repo.settings.value, date)
+            }.getOrDefault(emptyList())
+            views.removeAllViews(R.id.widget_items)
+            if (items.isEmpty()) {
+                views.setViewVisibility(R.id.widget_items, View.GONE)
+                views.setViewVisibility(R.id.widget_empty, View.VISIBLE)
+            } else {
+                views.setViewVisibility(R.id.widget_empty, View.GONE)
+                views.setViewVisibility(R.id.widget_items, View.VISIBLE)
+                val options = runCatching { mgr.getAppWidgetOptions(widgetId) }.getOrNull()
+                val minHeightDp = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
+                val maxRows = if (minHeightDp > 0) ((minHeightDp - 62) / 34).coerceIn(1, 7) else 4
+                val shown = if (items.size > maxRows) items.take((maxRows - 1).coerceAtLeast(1)) else items
+                shown.forEach { item ->
+                    val row = RemoteViews(appContext.packageName, R.layout.widget_schedule_item)
+                    row.setTextColor(R.id.widget_time, WidgetTheme.timeText(dark))
+                    row.setTextColor(R.id.widget_title, WidgetTheme.primaryText(dark))
+                    row.setTextColor(R.id.widget_subtitle, WidgetTheme.secondaryText(dark))
+                    row.setTextViewText(R.id.widget_time, item.time)
+                    row.setTextViewText(R.id.widget_title, item.title)
+                    row.setTextViewText(R.id.widget_subtitle, item.subtitle)
+                    row.setInt(R.id.widget_color, "setBackgroundColor", item.color)
+                    views.addView(R.id.widget_items, row)
+                }
+                if (items.size > maxRows) {
+                    val more = RemoteViews(appContext.packageName, R.layout.widget_schedule_item)
+                    more.setTextColor(R.id.widget_time, WidgetTheme.timeText(dark))
+                    more.setTextColor(R.id.widget_title, WidgetTheme.primaryText(dark))
+                    more.setTextColor(R.id.widget_subtitle, WidgetTheme.secondaryText(dark))
+                    more.setTextViewText(R.id.widget_time, "…")
+                    more.setTextViewText(R.id.widget_title, "还有 ${items.size - shown.size} 项")
+                    more.setTextViewText(R.id.widget_subtitle, "点击打开查看全部")
+                    more.setInt(R.id.widget_color, "setBackgroundColor", WidgetTheme.accentText(dark))
+                    views.addView(R.id.widget_items, more)
+                }
+            }
             mgr.updateAppWidget(widgetId, views)
-            mgr.notifyAppWidgetViewDataChanged(widgetId, R.id.widget_list)
         }
     }
 }

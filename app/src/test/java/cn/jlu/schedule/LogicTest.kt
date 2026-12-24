@@ -600,6 +600,25 @@ class LogicTest {
         assertFalse(cn.jlu.schedule.data.librarySeatReservationConflicts(existing, "2026-12-20", "14:30", "15:30"))
     }
 
+    @Test fun appUpdaterParsesReleaseAndComparesVersions() {
+        val json = """
+            {"tag_name":"v1.6.24","name":"jlu学习助手 v1.6.24","body":"更新说明","assets":[
+              {"name":"StudyHelper-v1.6.24-debug.apk","browser_download_url":"https://example.com/debug.apk","size":10},
+              {"name":"StudyHelper-v1.6.24-release.apk","browser_download_url":"https://example.com/release.apk","size":99}
+            ]}
+        """.trimIndent()
+        val info = cn.jlu.schedule.data.AppUpdater.parseLatestRelease(json)
+        assertNotNull(info)
+        assertEquals("1.6.24", info!!.versionName)
+        assertEquals("https://example.com/release.apk", info.apkUrl)
+        assertEquals(99L, info.apkSize)
+        assertEquals("更新说明", info.notes)
+        assertTrue(cn.jlu.schedule.data.AppUpdater.isNewerVersion("1.6.23", "v1.6.24"))
+        assertFalse(cn.jlu.schedule.data.AppUpdater.isNewerVersion("1.6.24", "v1.6.24"))
+        assertFalse(cn.jlu.schedule.data.AppUpdater.isNewerVersion("1.7.0", "v1.6.24"))
+        assertNull(cn.jlu.schedule.data.AppUpdater.parseLatestRelease("{}"))
+    }
+
     @Test fun widgetDayItemsSupportDateOffset() {
         val u = Fixtures.userData()
         val examDay = cn.jlu.schedule.widget.ScheduleWidgetData.itemsForDate(u, SettingsData(), LocalDate.of(2026, 9, 10))
@@ -635,6 +654,12 @@ class LogicTest {
         assertNotNull(next.cells[1 to 1])
         val prevClamped = cn.jlu.schedule.widget.WeekTimetableData.build(u, SettingsData(), -5, today)!!
         assertEquals(1, prevClamped.week)
+        // 当周考试映射到周四节次网格，并进入详情列表
+        val examCell = plan.cells[4 to 2]
+        assertNotNull(examCell)
+        assertTrue(examCell!!.title.contains("考"))
+        assertTrue(plan.details.any { it.title.contains("离散数学") && it.title.contains("考试") && it.subtitle.contains("逸夫楼 A101") && it.subtitle.contains("座位 12") })
+        assertTrue(plan.details.any { it.title.contains("高等数学") && it.subtitle.contains("逸夫楼101") && it.subtitle.contains("张三") })
     }
 
     @Test fun widgetTodayItemsCombineCoursesExamAndEvents() {
