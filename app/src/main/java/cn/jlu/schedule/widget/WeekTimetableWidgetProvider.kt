@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
@@ -221,7 +222,7 @@ class WeekTimetableWidgetProvider : AppWidgetProvider() {
 
         fun updateWidget(context: Context, mgr: AppWidgetManager, widgetId: Int) {
             val appContext = context.applicationContext
-            val dark = WidgetTheme.isDark(appContext)
+            val dark = runCatching { WidgetTheme.isDark(appContext) }.getOrDefault(false)
             val offset = weekOffset(appContext, widgetId)
             val plan = runCatching {
                 val app = appContext as? Application
@@ -236,27 +237,20 @@ class WeekTimetableWidgetProvider : AppWidgetProvider() {
             views.setTextColor(R.id.week_today, WidgetTheme.accentText(dark))
             views.setTextColor(R.id.week_empty, WidgetTheme.secondaryText(dark))
             val open = openAppPendingIntent(appContext)
+            views.setOnClickPendingIntent(R.id.week_root, open)
             views.setOnClickPendingIntent(R.id.week_title, open)
             views.setOnClickPendingIntent(R.id.week_prev, actionPending(appContext, widgetId, ACTION_WEEK_PREV, widgetId * 10 + 1))
             views.setOnClickPendingIntent(R.id.week_next, actionPending(appContext, widgetId, ACTION_WEEK_NEXT, widgetId * 10 + 2))
             views.setOnClickPendingIntent(R.id.week_today, actionPending(appContext, widgetId, ACTION_WEEK_CURRENT, widgetId * 10 + 3))
-            val listIntent = Intent(appContext, WeekTimetableWidgetService::class.java).apply {
-                putExtra(EXTRA_WIDGET_ID, widgetId)
-                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
-                data = Uri.parse(toUri(Intent.URI_INTENT_SCHEME))
-            }
-            views.setRemoteAdapter(R.id.week_list, listIntent)
-            views.setEmptyView(R.id.week_list, R.id.week_empty)
-            views.setPendingIntentTemplate(R.id.week_list, open)
             if (plan == null) {
                 views.setTextViewText(R.id.week_title, "周课表")
                 views.setViewVisibility(R.id.week_today, View.GONE)
                 views.setViewVisibility(R.id.week_days_header, View.GONE)
                 views.setViewVisibility(R.id.week_list, View.GONE)
+                views.setViewVisibility(R.id.week_static, View.GONE)
                 views.setViewVisibility(R.id.week_empty, View.VISIBLE)
             } else {
                 views.setViewVisibility(R.id.week_days_header, View.VISIBLE)
-                views.setViewVisibility(R.id.week_list, View.VISIBLE)
                 views.setViewVisibility(R.id.week_empty, View.GONE)
                 val start = plan.dates.first()
                 val end = plan.dates.last()
@@ -269,122 +263,68 @@ class WeekTimetableWidgetProvider : AppWidgetProvider() {
                     views.setTextColor(colId, if (d == today) WidgetTheme.accentText(dark) else WidgetTheme.secondaryText(dark))
                 }
                 views.setViewVisibility(R.id.week_today, if (plan.week == plan.currentWeek) View.GONE else View.VISIBLE)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    // Android 12+ 直接传入 RemoteCollectionItems，无需 RemoteViewsService，支持上下滑动
+                    views.setRemoteAdapter(R.id.week_list, buildCollectionItems(appContext, dark, plan))
+                    views.setPendingIntentTemplate(R.id.week_list, open)
+                    views.setViewVisibility(R.id.week_static, View.GONE)
+                    views.setViewVisibility(R.id.week_list, View.VISIBLE)
+                } else {
+                    // 旧版本静态展示，避免 RemoteViewsService 绑定异常
+                    views.setViewVisibility(R.id.week_list, View.GONE)
+                    views.setViewVisibility(R.id.week_static, View.VISIBLE)
+                    views.removeAllViews(R.id.week_static)
+                    plan.periods.forEach { p -> views.addView(R.id.week_static, gridRow(appContext, dark, plan, p)) }
+                    plan.details.forEach { d -> views.addView(R.id.week_static, detailRow(appContext, dark, d)) }
+                }
             }
             mgr.updateAppWidget(widgetId, views)
-            mgr.notifyAppWidgetViewDataChanged(widgetId, R.id.week_list)
         }
-    }
-}
 
-/** 周课表集合内容：上方为 12 节 × 7 天网格（含考试），下方为本周课程/考试详情，可上下滑动查看。 */
-class WeekTimetableWidgetService : android.widget.RemoteViewsService() {
-    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory {
-        val widgetId = intent.getIntExtra(
-            WeekTimetableWidgetProvider.EXTRA_WIDGET_ID,
-            intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+        private val CELL_IDS = intArrayOf(
+            R.id.week_cell_1, R.id.week_cell_2, R.id.week_cell_3, R.id.week_cell_4,
+            R.id.week_cell_5, R.id.week_cell_6, R.id.week_cell_7
         )
-        return Factory(applicationContext, widgetId)
-    }
 
-    private data class WeekRow(val kind: Int, val period: Int, val detail: WeekDetail?)
-
-    private class Factory(private val context: Context, private val widgetId: Int) : RemoteViewsFactory {
-        private var dark = false
-        private var plan: WeekPlan? = null
-        private var rows: List<WeekRow> = emptyList()
-
-        override fun onCreate() {}
-
-        override fun onDataSetChanged() {
-            try {
-                dark = WidgetTheme.isDark(context)
-                val app = context.applicationContext as? Application
-                val repo = app?.let { AppRepository.get(it) }
-                if (repo == null) {
-                    plan = null
-                    rows = emptyList()
-                    return
-                }
-                val offset = if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
-                    WeekTimetableWidgetProvider.weekOffset(context, widgetId)
-                } else 0
-                val built = WeekTimetableData.build(repo.user.value, repo.settings.value, offset)
-                plan = built
-                if (built == null) {
-                    rows = emptyList()
-                } else {
-                    val gridRows = built.periods.map { WeekRow(0, it, null) }
-                    val detailRows = built.details.map { WeekRow(1, 0, it) }
-                    rows = gridRows + detailRows
-                }
-            } catch (_: Exception) {
-                plan = null
-                rows = emptyList()
-            }
-        }
-
-        override fun onDestroy() {
-            plan = null
-            rows = emptyList()
-        }
-
-        override fun getCount(): Int = rows.size
-
-        override fun getViewAt(position: Int): RemoteViews {
-            val row = rows.getOrNull(position)
-                ?: return RemoteViews(context.packageName, R.layout.widget_week_detail)
-            return if (row.kind == 0) gridRow(row.period) else detailRow(row.detail)
-        }
-
-        private fun gridRow(period: Int): RemoteViews {
+        private fun gridRow(context: Context, dark: Boolean, plan: WeekPlan, period: Int): RemoteViews {
             val row = RemoteViews(context.packageName, R.layout.widget_week_row)
             row.setOnClickFillInIntent(R.id.week_row_root, Intent())
             row.setTextViewText(R.id.week_period, period.toString())
             row.setTextColor(R.id.week_period, WidgetTheme.secondaryText(dark))
-            val p = plan
             for (d in 1..7) {
                 val cellId = CELL_IDS[d - 1]
-                val cell = p?.cells?.get(d to period)
+                val cell = plan.cells[d to period]
                 if (cell != null) {
                     row.setTextViewText(cellId, if (cell.showText) cell.title else "")
                     row.setInt(cellId, "setBackgroundColor", cell.color)
-                    row.setTextColor(cellId, 0xFFFFFFFF.toInt())
                 } else {
                     row.setTextViewText(cellId, "")
                     row.setInt(cellId, "setBackgroundColor", 0x00000000)
-                    row.setTextColor(cellId, 0xFFFFFFFF.toInt())
                 }
+                row.setTextColor(cellId, 0xFFFFFFFF.toInt())
             }
             return row
         }
 
-        private fun detailRow(detail: WeekDetail?): RemoteViews {
+        private fun detailRow(context: Context, dark: Boolean, detail: WeekDetail): RemoteViews {
             val v = RemoteViews(context.packageName, R.layout.widget_week_detail)
             v.setOnClickFillInIntent(R.id.week_detail_root, Intent())
             v.setTextColor(R.id.week_detail_title, WidgetTheme.primaryText(dark))
             v.setTextColor(R.id.week_detail_subtitle, WidgetTheme.secondaryText(dark))
-            if (detail != null) {
-                v.setTextViewText(R.id.week_detail_title, detail.title)
-                v.setTextViewText(R.id.week_detail_subtitle, detail.subtitle.ifBlank { " " })
-                v.setInt(R.id.week_detail_color, "setBackgroundColor", detail.color)
-            } else {
-                v.setTextViewText(R.id.week_detail_title, "")
-                v.setTextViewText(R.id.week_detail_subtitle, "")
-                v.setInt(R.id.week_detail_color, "setBackgroundColor", 0x00000000)
-            }
+            v.setTextViewText(R.id.week_detail_title, detail.title)
+            v.setTextViewText(R.id.week_detail_subtitle, detail.subtitle.ifBlank { " " })
+            v.setInt(R.id.week_detail_color, "setBackgroundColor", detail.color)
             return v
         }
 
-        override fun getLoadingView(): RemoteViews? = null
-        override fun getViewTypeCount(): Int = 2
-        override fun getItemId(position: Int): Long = position.toLong()
-        override fun hasStableIds(): Boolean = false
-
-        companion object {
-            private val CELL_IDS = intArrayOf(
-                R.id.week_cell_1, R.id.week_cell_2, R.id.week_cell_3, R.id.week_cell_4,
-                R.id.week_cell_5, R.id.week_cell_6, R.id.week_cell_7
-            )
+        @android.annotation.TargetApi(Build.VERSION_CODES.S)
+        private fun buildCollectionItems(context: Context, dark: Boolean, plan: WeekPlan): RemoteViews.RemoteCollectionItems {
+            val builder = RemoteViews.RemoteCollectionItems.Builder()
+            var id = 0L
+            plan.periods.forEach { p -> builder.addItem(id++, gridRow(context, dark, plan, p)) }
+            plan.details.forEach { d -> builder.addItem(id++, detailRow(context, dark, d)) }
+            builder.setViewTypeCount(2)
+            return builder.build()
         }
     }
 }

@@ -172,6 +172,13 @@
         android:layout_marginTop="1dp"
         android:layout_weight="1">
 
+        <LinearLayout
+            android:id="@+id/week_static"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:visibility="gone" />
+
         <ListView
             android:id="@+id/week_list"
             android:layout_width="match_parent"

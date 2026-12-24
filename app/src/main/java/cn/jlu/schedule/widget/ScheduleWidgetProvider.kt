@@ -202,7 +202,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
 
         fun updateWidget(context: Context, mgr: AppWidgetManager, widgetId: Int) {
             val appContext = context.applicationContext
-            val dark = WidgetTheme.isDark(appContext)
+            val dark = runCatching { WidgetTheme.isDark(appContext) }.getOrDefault(false)
             val views = RemoteViews(appContext.packageName, R.layout.widget_schedule)
             views.setInt(R.id.widget_root, "setBackgroundResource", WidgetTheme.backgroundRes(dark))
             views.setTextColor(R.id.widget_header, WidgetTheme.primaryText(dark))
@@ -261,52 +261,5 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             }
             mgr.updateAppWidget(widgetId, views)
         }
-    }
-}
-
-class ScheduleWidgetService : android.widget.RemoteViewsService() {
-    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory =
-        Factory(
-            applicationContext,
-            intent.getIntExtra(ScheduleWidgetProvider.EXTRA_WIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
-        )
-
-    private class Factory(private val context: Context, private val widgetId: Int) : RemoteViewsFactory {
-        private var items: List<WidgetScheduleItem> = emptyList()
-        private var dark = false
-
-        override fun onCreate() {}
-        override fun onDataSetChanged() {
-            dark = WidgetTheme.isDark(context)
-            val app = context.applicationContext as? Application
-            val repo = app?.let { AppRepository.get(it) } ?: return
-            val offset = if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
-                ScheduleWidgetProvider.dayOffset(context, widgetId)
-            } else 0
-            items = ScheduleWidgetData.itemsForDate(
-                repo.user.value,
-                repo.settings.value,
-                LocalDate.now().plusDays(offset.toLong())
-            )
-        }
-        override fun onDestroy() {}
-        override fun getCount(): Int = items.size
-        override fun getViewAt(position: Int): RemoteViews {
-            val v = RemoteViews(context.packageName, R.layout.widget_schedule_item)
-            v.setTextColor(R.id.widget_time, WidgetTheme.timeText(dark))
-            v.setTextColor(R.id.widget_title, WidgetTheme.primaryText(dark))
-            v.setTextColor(R.id.widget_subtitle, WidgetTheme.secondaryText(dark))
-            val item = items.getOrNull(position) ?: return v
-            v.setTextViewText(R.id.widget_time, item.time)
-            v.setTextViewText(R.id.widget_title, item.title)
-            v.setTextViewText(R.id.widget_subtitle, item.subtitle)
-            v.setInt(R.id.widget_color, "setBackgroundColor", item.color)
-            v.setOnClickFillInIntent(R.id.widget_item_root, Intent())
-            return v
-        }
-        override fun getLoadingView(): RemoteViews? = null
-        override fun getViewTypeCount(): Int = 1
-        override fun getItemId(position: Int): Long = position.toLong()
-        override fun hasStableIds(): Boolean = false
     }
 }
