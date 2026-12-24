@@ -6,196 +6,176 @@
     android:background="@drawable/widget_bg"
     android:orientation="vertical"
     android:padding="6dp">
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <TextView
-            android:id="@+id/week_prev"
-            android:layout_width="26dp"
-            android:layout_height="26dp"
-            android:gravity="center"
-            android:text="‹"
-            android:textColor="#1F2937"
-            android:textSize="20sp" />
-
-        <TextView
-            android:id="@+id/week_title"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="1"
-            android:text="周课表"
-            android:textColor="#1F2937"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/week_today"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:paddingStart="4dp"
-            android:paddingTop="3dp"
-            android:paddingEnd="4dp"
-            android:paddingBottom="3dp"
-            android:text="本周"
-            android:textColor="#1A73E8"
-            android:textSize="9sp" />
-
-        <TextView
-            android:id="@+id/week_next"
-            android:layout_width="26dp"
-            android:layout_height="26dp"
-            android:gravity="center"
-            android:text="›"
-            android:textColor="#1F2937"
-            android:textSize="20sp" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+        <TextView android:id="@+id/week_prev" android:layout_width="22dp" android:layout_height="22dp" android:gravity="center" android:text="‹" android:textColor="#1F2937" android:textSize="17sp" />
+        <TextView android:id="@+id/week_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:ellipsize="end" android:gravity="center" android:maxLines="1" android:text="周课表" android:textColor="#1F2937" android:textSize="11sp" android:textStyle="bold" />
+        <TextView android:id="@+id/week_toggle" android:layout_width="wrap_content" android:layout_height="22dp" android:gravity="center" android:paddingStart="4dp" android:paddingEnd="4dp" android:text="详情" android:textColor="#1A73E8" android:textSize="9sp" />
+        <TextView android:id="@+id/week_today" android:layout_width="wrap_content" android:layout_height="22dp" android:gravity="center" android:paddingStart="4dp" android:paddingEnd="4dp" android:text="本周" android:textColor="#1A73E8" android:textSize="9sp" />
+        <TextView android:id="@+id/week_next" android:layout_width="22dp" android:layout_height="22dp" android:gravity="center" android:text="›" android:textColor="#1F2937" android:textSize="17sp" />
     </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/week_days_header"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="1dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <TextView
-            android:layout_width="26dp"
-            android:layout_height="wrap_content"
-            android:gravity="center"
-            android:includeFontPadding="false"
-            android:text="节"
-            android:textColor="#64748B"
-            android:textSize="8sp" />
-
-        <TextView
-            android:id="@+id/week_day_1"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:includeFontPadding="false"
-            android:lineSpacingExtra="-1dp"
-            android:maxLines="2"
-            android:text="一"
-            android:textColor="#475569"
-            android:textSize="8sp" />
-
-        <TextView
-            android:id="@+id/week_day_2"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:includeFontPadding="false"
-            android:lineSpacingExtra="-1dp"
-            android:maxLines="2"
-            android:text="二"
-            android:textColor="#475569"
-            android:textSize="8sp" />
-
-        <TextView
-            android:id="@+id/week_day_3"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:includeFontPadding="false"
-            android:lineSpacingExtra="-1dp"
-            android:maxLines="2"
-            android:text="三"
-            android:textColor="#475569"
-            android:textSize="8sp" />
-
-        <TextView
-            android:id="@+id/week_day_4"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:includeFontPadding="false"
-            android:lineSpacingExtra="-1dp"
-            android:maxLines="2"
-            android:text="四"
-            android:textColor="#475569"
-            android:textSize="8sp" />
-
-        <TextView
-            android:id="@+id/week_day_5"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:includeFontPadding="false"
-            android:lineSpacingExtra="-1dp"
-            android:maxLines="2"
-            android:text="五"
-            android:textColor="#475569"
-            android:textSize="8sp" />
-
-        <TextView
-            android:id="@+id/week_day_6"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:includeFontPadding="false"
-            android:lineSpacingExtra="-1dp"
-            android:maxLines="2"
-            android:text="六"
-            android:textColor="#475569"
-            android:textSize="8sp" />
-
-        <TextView
-            android:id="@+id/week_day_7"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:includeFontPadding="false"
-            android:lineSpacingExtra="-1dp"
-            android:maxLines="2"
-            android:text="日"
-            android:textColor="#475569"
-            android:textSize="8sp" />
+    <LinearLayout android:id="@+id/week_days_header" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="1dp" android:gravity="center_vertical" android:orientation="horizontal">
+        <TextView android:layout_width="22dp" android:layout_height="wrap_content" android:gravity="center" android:includeFontPadding="false" android:text="节" android:textColor="#64748B" android:textSize="7sp" />
+        <TextView android:id="@+id/week_day_1" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:includeFontPadding="false" android:lineSpacingExtra="-1dp" android:maxLines="2" android:text="一" android:textColor="#475569" android:textSize="7sp" />
+        <TextView android:id="@+id/week_day_2" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:includeFontPadding="false" android:lineSpacingExtra="-1dp" android:maxLines="2" android:text="二" android:textColor="#475569" android:textSize="7sp" />
+        <TextView android:id="@+id/week_day_3" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:includeFontPadding="false" android:lineSpacingExtra="-1dp" android:maxLines="2" android:text="三" android:textColor="#475569" android:textSize="7sp" />
+        <TextView android:id="@+id/week_day_4" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:includeFontPadding="false" android:lineSpacingExtra="-1dp" android:maxLines="2" android:text="四" android:textColor="#475569" android:textSize="7sp" />
+        <TextView android:id="@+id/week_day_5" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:includeFontPadding="false" android:lineSpacingExtra="-1dp" android:maxLines="2" android:text="五" android:textColor="#475569" android:textSize="7sp" />
+        <TextView android:id="@+id/week_day_6" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:includeFontPadding="false" android:lineSpacingExtra="-1dp" android:maxLines="2" android:text="六" android:textColor="#475569" android:textSize="7sp" />
+        <TextView android:id="@+id/week_day_7" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:includeFontPadding="false" android:lineSpacingExtra="-1dp" android:maxLines="2" android:text="日" android:textColor="#475569" android:textSize="7sp" />
     </LinearLayout>
-
-    <FrameLayout
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_marginTop="1dp"
-        android:layout_weight="1">
-
-        <LinearLayout
-            android:id="@+id/week_static"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:orientation="vertical"
-            android:visibility="gone" />
-
-        <ListView
-            android:id="@+id/week_list"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:cacheColorHint="@android:color/transparent"
-            android:divider="@null"
-            android:dividerHeight="0dp"
-            android:scrollbars="vertical" />
-
-        <TextView
-            android:id="@+id/week_empty"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:gravity="center"
-            android:text="同步课表后显示周课表"
-            android:textColor="#64748B"
-            android:textSize="11sp"
-            android:visibility="gone" />
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_marginTop="1dp" android:layout_weight="1">
+        <LinearLayout android:id="@+id/week_grid" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="14dp" android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView android:id="@+id/week_p_1" android:layout_width="22dp" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false" android:text="1" android:textColor="#64748B" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_1_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_1_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_1_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_1_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_1_5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_1_6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_1_7" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="14dp" android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView android:id="@+id/week_p_2" android:layout_width="22dp" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false" android:text="2" android:textColor="#64748B" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_2_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_2_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_2_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_2_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_2_5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_2_6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_2_7" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="14dp" android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView android:id="@+id/week_p_3" android:layout_width="22dp" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false" android:text="3" android:textColor="#64748B" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_3_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_3_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_3_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_3_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_3_5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_3_6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_3_7" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="14dp" android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView android:id="@+id/week_p_4" android:layout_width="22dp" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false" android:text="4" android:textColor="#64748B" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_4_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_4_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_4_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_4_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_4_5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_4_6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_4_7" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="14dp" android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView android:id="@+id/week_p_5" android:layout_width="22dp" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false" android:text="5" android:textColor="#64748B" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_5_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_5_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_5_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_5_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_5_5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_5_6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_5_7" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="14dp" android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView android:id="@+id/week_p_6" android:layout_width="22dp" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false" android:text="6" android:textColor="#64748B" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_6_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_6_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_6_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_6_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_6_5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_6_6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_6_7" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="14dp" android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView android:id="@+id/week_p_7" android:layout_width="22dp" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false" android:text="7" android:textColor="#64748B" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_7_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_7_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_7_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_7_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_7_5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_7_6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_7_7" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="14dp" android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView android:id="@+id/week_p_8" android:layout_width="22dp" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false" android:text="8" android:textColor="#64748B" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_8_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_8_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_8_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_8_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_8_5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_8_6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_8_7" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="14dp" android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView android:id="@+id/week_p_9" android:layout_width="22dp" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false" android:text="9" android:textColor="#64748B" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_9_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_9_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_9_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_9_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_9_5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_9_6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_9_7" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="14dp" android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView android:id="@+id/week_p_10" android:layout_width="22dp" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false" android:text="10" android:textColor="#64748B" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_10_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_10_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_10_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_10_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_10_5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_10_6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_10_7" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="14dp" android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView android:id="@+id/week_p_11" android:layout_width="22dp" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false" android:text="11" android:textColor="#64748B" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_11_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_11_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_11_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_11_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_11_5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_11_6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_11_7" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="14dp" android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView android:id="@+id/week_p_12" android:layout_width="22dp" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false" android:text="12" android:textColor="#64748B" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_12_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_12_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_12_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_12_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_12_5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_12_6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+                <TextView android:id="@+id/week_c_12_7" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="0.5dp" android:layout_marginEnd="0.5dp" android:background="#00000000" android:ellipsize="end" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="6sp" />
+            </LinearLayout>
+        </LinearLayout>
+        <LinearLayout android:id="@+id/week_details" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:visibility="gone">
+            <LinearLayout android:id="@+id/week_detail_row_1" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal" android:paddingTop="3dp" android:paddingBottom="3dp">
+                <TextView android:id="@+id/week_detail_bar_1" android:layout_width="3dp" android:layout_height="30dp" android:layout_marginStart="3dp" android:background="#2F5DA8" />
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="5dp" android:layout_marginEnd="4dp" android:layout_weight="1" android:orientation="vertical">
+                    <TextView android:id="@+id/week_detail_title_1" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:textColor="#0F172A" android:textSize="9.5sp" android:textStyle="bold" />
+                    <TextView android:id="@+id/week_detail_sub_1" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="2" android:textColor="#64748B" android:textSize="8sp" />
+                </LinearLayout>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/week_detail_row_2" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal" android:paddingTop="3dp" android:paddingBottom="3dp">
+                <TextView android:id="@+id/week_detail_bar_2" android:layout_width="3dp" android:layout_height="30dp" android:layout_marginStart="3dp" android:background="#2F5DA8" />
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="5dp" android:layout_marginEnd="4dp" android:layout_weight="1" android:orientation="vertical">
+                    <TextView android:id="@+id/week_detail_title_2" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:textColor="#0F172A" android:textSize="9.5sp" android:textStyle="bold" />
+                    <TextView android:id="@+id/week_detail_sub_2" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="2" android:textColor="#64748B" android:textSize="8sp" />
+                </LinearLayout>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/week_detail_row_3" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal" android:paddingTop="3dp" android:paddingBottom="3dp">
+                <TextView android:id="@+id/week_detail_bar_3" android:layout_width="3dp" android:layout_height="30dp" android:layout_marginStart="3dp" android:background="#2F5DA8" />
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="5dp" android:layout_marginEnd="4dp" android:layout_weight="1" android:orientation="vertical">
+                    <TextView android:id="@+id/week_detail_title_3" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:textColor="#0F172A" android:textSize="9.5sp" android:textStyle="bold" />
+                    <TextView android:id="@+id/week_detail_sub_3" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="2" android:textColor="#64748B" android:textSize="8sp" />
+                </LinearLayout>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/week_detail_row_4" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal" android:paddingTop="3dp" android:paddingBottom="3dp">
+                <TextView android:id="@+id/week_detail_bar_4" android:layout_width="3dp" android:layout_height="30dp" android:layout_marginStart="3dp" android:background="#2F5DA8" />
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="5dp" android:layout_marginEnd="4dp" android:layout_weight="1" android:orientation="vertical">
+                    <TextView android:id="@+id/week_detail_title_4" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:textColor="#0F172A" android:textSize="9.5sp" android:textStyle="bold" />
+                    <TextView android:id="@+id/week_detail_sub_4" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="2" android:textColor="#64748B" android:textSize="8sp" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+        <TextView android:id="@+id/week_empty" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:text="同步课表后显示周课表" android:textColor="#64748B" android:textSize="11sp" android:visibility="gone" />
     </FrameLayout>
 </LinearLayout>

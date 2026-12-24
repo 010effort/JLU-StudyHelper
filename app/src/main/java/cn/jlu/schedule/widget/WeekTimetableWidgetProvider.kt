@@ -178,7 +178,18 @@ class WeekTimetableWidgetProvider : AppWidgetProvider() {
                         ACTION_WEEK_NEXT -> old + 1
                         else -> 0
                     }.coerceIn(-200, 200)
-                    p.edit().putInt(key, next).apply()
+                    p.edit().putInt(key, next).putInt("week_page_$id", 0).apply()
+                    val mgr = AppWidgetManager.getInstance(context.applicationContext)
+                    updateWidget(context.applicationContext, mgr, id)
+                }
+            }
+
+            ACTION_WEEK_TOGGLE -> {
+                val id = intent.getIntExtra(EXTRA_WIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+                if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                    val p = widgetPrefs(context)
+                    val key = "week_page_$id"
+                    p.edit().putInt(key, p.getInt(key, 0) + 1).apply()
                     val mgr = AppWidgetManager.getInstance(context.applicationContext)
                     updateWidget(context.applicationContext, mgr, id)
                 }
@@ -191,7 +202,9 @@ class WeekTimetableWidgetProvider : AppWidgetProvider() {
         const val ACTION_WEEK_PREV = "cn.jlu.schedule.action.WEEK_PREV"
         const val ACTION_WEEK_NEXT = "cn.jlu.schedule.action.WEEK_NEXT"
         const val ACTION_WEEK_CURRENT = "cn.jlu.schedule.action.WEEK_CURRENT"
+        const val ACTION_WEEK_TOGGLE = "cn.jlu.schedule.action.WEEK_TOGGLE"
         const val EXTRA_WIDGET_ID = "widget_id"
+        private const val DETAIL_PAGE_SIZE = 4
 
         private val DAY_IDS = intArrayOf(
             R.id.week_day_1, R.id.week_day_2, R.id.week_day_3, R.id.week_day_4,
@@ -242,89 +255,89 @@ class WeekTimetableWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.week_prev, actionPending(appContext, widgetId, ACTION_WEEK_PREV, widgetId * 10 + 1))
             views.setOnClickPendingIntent(R.id.week_next, actionPending(appContext, widgetId, ACTION_WEEK_NEXT, widgetId * 10 + 2))
             views.setOnClickPendingIntent(R.id.week_today, actionPending(appContext, widgetId, ACTION_WEEK_CURRENT, widgetId * 10 + 3))
+            views.setOnClickPendingIntent(R.id.week_toggle, actionPending(appContext, widgetId, ACTION_WEEK_TOGGLE, widgetId * 10 + 4))
             if (plan == null) {
                 views.setTextViewText(R.id.week_title, "周课表")
                 views.setViewVisibility(R.id.week_today, View.GONE)
+                views.setViewVisibility(R.id.week_toggle, View.GONE)
                 views.setViewVisibility(R.id.week_days_header, View.GONE)
-                views.setViewVisibility(R.id.week_list, View.GONE)
-                views.setViewVisibility(R.id.week_static, View.GONE)
+                views.setViewVisibility(R.id.week_grid, View.GONE)
+                views.setViewVisibility(R.id.week_details, View.GONE)
                 views.setViewVisibility(R.id.week_empty, View.VISIBLE)
             } else {
-                views.setViewVisibility(R.id.week_days_header, View.VISIBLE)
-                views.setViewVisibility(R.id.week_empty, View.GONE)
+                val totalPages = if (plan.details.isEmpty()) 0 else ((plan.details.size + DETAIL_PAGE_SIZE - 1) / DETAIL_PAGE_SIZE)
+                var page = widgetPrefs(appContext).getInt("week_page_$widgetId", 0)
+                if (page !in 1..totalPages) page = 0
+                val gridMode = page == 0
                 val start = plan.dates.first()
                 val end = plan.dates.last()
                 val range = "${start.monthValue}/${start.dayOfMonth}-${end.monthValue}/${end.dayOfMonth}"
-                views.setTextViewText(R.id.week_title, "第${plan.week}周 · $range")
-                val today = LocalDate.now()
-                plan.dates.forEachIndexed { i, d ->
-                    val colId = DAY_IDS[i]
-                    views.setTextViewText(colId, "${WEEKDAYS[i]}\n${d.monthValue}/${d.dayOfMonth}")
-                    views.setTextColor(colId, if (d == today) WidgetTheme.accentText(dark) else WidgetTheme.secondaryText(dark))
-                }
-                views.setViewVisibility(R.id.week_today, if (plan.week == plan.currentWeek) View.GONE else View.VISIBLE)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    // Android 12+ 直接传入 RemoteCollectionItems，无需 RemoteViewsService，支持上下滑动
-                    views.setRemoteAdapter(R.id.week_list, buildCollectionItems(appContext, dark, plan))
-                    views.setPendingIntentTemplate(R.id.week_list, open)
-                    views.setViewVisibility(R.id.week_static, View.GONE)
-                    views.setViewVisibility(R.id.week_list, View.VISIBLE)
+                views.setViewVisibility(R.id.week_empty, View.GONE)
+                views.setViewVisibility(R.id.week_days_header, if (gridMode) View.VISIBLE else View.GONE)
+                views.setViewVisibility(R.id.week_grid, if (gridMode) View.VISIBLE else View.GONE)
+                views.setViewVisibility(R.id.week_details, if (gridMode) View.GONE else View.VISIBLE)
+                if (gridMode) {
+                    views.setTextViewText(R.id.week_title, "第${plan.week}周 · $range")
+                    val today = LocalDate.now()
+                    plan.dates.forEachIndexed { i, d ->
+                        val colId = DAY_IDS[i]
+                        views.setTextViewText(colId, "${WEEKDAYS[i]}\n${d.monthValue}/${d.dayOfMonth}")
+                        views.setTextColor(colId, if (d == today) WidgetTheme.accentText(dark) else WidgetTheme.secondaryText(dark))
+                    }
+                    views.setViewVisibility(R.id.week_today, if (plan.week == plan.currentWeek) View.GONE else View.VISIBLE)
+                    if (totalPages > 0) {
+                        views.setViewVisibility(R.id.week_toggle, View.VISIBLE)
+                        views.setTextViewText(R.id.week_toggle, "详情")
+                        views.setTextColor(R.id.week_toggle, WidgetTheme.accentText(dark))
+                    } else {
+                        views.setViewVisibility(R.id.week_toggle, View.GONE)
+                    }
+                    for (p in 1..12) {
+                        val pId = idOf(appContext, "week_p_$p")
+                        views.setTextViewText(pId, p.toString())
+                        views.setTextColor(pId, WidgetTheme.secondaryText(dark))
+                        for (d in 1..7) {
+                            val cId = idOf(appContext, "week_c_${p}_$d")
+                            val cell = plan.cells[d to p]
+                            if (cell != null) {
+                                views.setTextViewText(cId, if (cell.showText) cell.title else "")
+                                views.setInt(cId, "setBackgroundColor", cell.color)
+                            } else {
+                                views.setTextViewText(cId, "")
+                                views.setInt(cId, "setBackgroundColor", 0x00000000)
+                            }
+                            views.setTextColor(cId, 0xFFFFFFFF.toInt())
+                        }
+                    }
                 } else {
-                    // 旧版本静态展示，避免 RemoteViewsService 绑定异常
-                    views.setViewVisibility(R.id.week_list, View.GONE)
-                    views.setViewVisibility(R.id.week_static, View.VISIBLE)
-                    views.removeAllViews(R.id.week_static)
-                    plan.periods.forEach { p -> views.addView(R.id.week_static, gridRow(appContext, dark, plan, p)) }
-                    plan.details.forEach { d -> views.addView(R.id.week_static, detailRow(appContext, dark, d)) }
+                    views.setTextViewText(R.id.week_title, "第${plan.week}周 · 详情 $page/$totalPages")
+                    views.setViewVisibility(R.id.week_today, View.GONE)
+                    views.setViewVisibility(R.id.week_toggle, View.VISIBLE)
+                    views.setTextViewText(R.id.week_toggle, if (page < totalPages) "更多" else "课表")
+                    views.setTextColor(R.id.week_toggle, WidgetTheme.accentText(dark))
+                    val slice = plan.details.drop((page - 1) * DETAIL_PAGE_SIZE).take(DETAIL_PAGE_SIZE)
+                    for (i in 1..DETAIL_PAGE_SIZE) {
+                        val rowId = idOf(appContext, "week_detail_row_$i")
+                        val detail = slice.getOrNull(i - 1)
+                        if (detail != null) {
+                            views.setViewVisibility(rowId, View.VISIBLE)
+                            views.setInt(idOf(appContext, "week_detail_bar_$i"), "setBackgroundColor", detail.color)
+                            val titleId = idOf(appContext, "week_detail_title_$i")
+                            val subId = idOf(appContext, "week_detail_sub_$i")
+                            views.setTextColor(titleId, WidgetTheme.primaryText(dark))
+                            views.setTextColor(subId, WidgetTheme.secondaryText(dark))
+                            views.setTextViewText(titleId, detail.title)
+                            views.setTextViewText(subId, detail.subtitle.ifBlank { " " })
+                        } else {
+                            views.setViewVisibility(rowId, View.GONE)
+                        }
+                    }
                 }
             }
             mgr.updateAppWidget(widgetId, views)
         }
 
-        private val CELL_IDS = intArrayOf(
-            R.id.week_cell_1, R.id.week_cell_2, R.id.week_cell_3, R.id.week_cell_4,
-            R.id.week_cell_5, R.id.week_cell_6, R.id.week_cell_7
-        )
-
-        private fun gridRow(context: Context, dark: Boolean, plan: WeekPlan, period: Int): RemoteViews {
-            val row = RemoteViews(context.packageName, R.layout.widget_week_row)
-            row.setOnClickFillInIntent(R.id.week_row_root, Intent())
-            row.setTextViewText(R.id.week_period, period.toString())
-            row.setTextColor(R.id.week_period, WidgetTheme.secondaryText(dark))
-            for (d in 1..7) {
-                val cellId = CELL_IDS[d - 1]
-                val cell = plan.cells[d to period]
-                if (cell != null) {
-                    row.setTextViewText(cellId, if (cell.showText) cell.title else "")
-                    row.setInt(cellId, "setBackgroundColor", cell.color)
-                } else {
-                    row.setTextViewText(cellId, "")
-                    row.setInt(cellId, "setBackgroundColor", 0x00000000)
-                }
-                row.setTextColor(cellId, 0xFFFFFFFF.toInt())
-            }
-            return row
-        }
-
-        private fun detailRow(context: Context, dark: Boolean, detail: WeekDetail): RemoteViews {
-            val v = RemoteViews(context.packageName, R.layout.widget_week_detail)
-            v.setOnClickFillInIntent(R.id.week_detail_root, Intent())
-            v.setTextColor(R.id.week_detail_title, WidgetTheme.primaryText(dark))
-            v.setTextColor(R.id.week_detail_subtitle, WidgetTheme.secondaryText(dark))
-            v.setTextViewText(R.id.week_detail_title, detail.title)
-            v.setTextViewText(R.id.week_detail_subtitle, detail.subtitle.ifBlank { " " })
-            v.setInt(R.id.week_detail_color, "setBackgroundColor", detail.color)
-            return v
-        }
-
-        @android.annotation.TargetApi(Build.VERSION_CODES.S)
-        private fun buildCollectionItems(context: Context, dark: Boolean, plan: WeekPlan): RemoteViews.RemoteCollectionItems {
-            val builder = RemoteViews.RemoteCollectionItems.Builder()
-            var id = 0L
-            plan.periods.forEach { p -> builder.addItem(id++, gridRow(context, dark, plan, p)) }
-            plan.details.forEach { d -> builder.addItem(id++, detailRow(context, dark, d)) }
-            builder.setViewTypeCount(2)
-            return builder.build()
-        }
+        private fun idOf(context: Context, name: String): Int =
+            context.resources.getIdentifier(name, "id", context.packageName)
     }
 }

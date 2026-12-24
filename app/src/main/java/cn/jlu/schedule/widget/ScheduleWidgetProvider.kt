@@ -219,47 +219,54 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widget_prev, actionPending(appContext, widgetId, ACTION_DAY_PREV, widgetId * 10 + 1))
             views.setOnClickPendingIntent(R.id.widget_next, actionPending(appContext, widgetId, ACTION_DAY_NEXT, widgetId * 10 + 2))
 
-            // 直接在当前 RemoteViews 中构建当日日程列表，避免 RemoteViewsService/ListView 绑定异常时一直显示加载中
+            // 纯静态布局填充固定行，避免 ColorOS 等桌面不支持动态 addView/RemoteViewsService 导致加载异常
             val items = runCatching {
                 val app = appContext as? Application
                 val repo = app?.let { AppRepository.get(it) } ?: return@runCatching emptyList()
                 ScheduleWidgetData.itemsForDate(repo.user.value, repo.settings.value, date)
             }.getOrDefault(emptyList())
-            views.removeAllViews(R.id.widget_items)
             if (items.isEmpty()) {
-                views.setViewVisibility(R.id.widget_items, View.GONE)
+                views.setViewVisibility(R.id.widget_rows, View.GONE)
                 views.setViewVisibility(R.id.widget_empty, View.VISIBLE)
             } else {
                 views.setViewVisibility(R.id.widget_empty, View.GONE)
-                views.setViewVisibility(R.id.widget_items, View.VISIBLE)
-                val options = runCatching { mgr.getAppWidgetOptions(widgetId) }.getOrNull()
-                val minHeightDp = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
-                val maxRows = if (minHeightDp > 0) ((minHeightDp - 62) / 34).coerceIn(1, 7) else 4
-                val shown = if (items.size > maxRows) items.take((maxRows - 1).coerceAtLeast(1)) else items
-                shown.forEach { item ->
-                    val row = RemoteViews(appContext.packageName, R.layout.widget_schedule_item)
-                    row.setTextColor(R.id.widget_time, WidgetTheme.timeText(dark))
-                    row.setTextColor(R.id.widget_title, WidgetTheme.primaryText(dark))
-                    row.setTextColor(R.id.widget_subtitle, WidgetTheme.secondaryText(dark))
-                    row.setTextViewText(R.id.widget_time, item.time)
-                    row.setTextViewText(R.id.widget_title, item.title)
-                    row.setTextViewText(R.id.widget_subtitle, item.subtitle)
-                    row.setInt(R.id.widget_color, "setBackgroundColor", item.color)
-                    views.addView(R.id.widget_items, row)
-                }
-                if (items.size > maxRows) {
-                    val more = RemoteViews(appContext.packageName, R.layout.widget_schedule_item)
-                    more.setTextColor(R.id.widget_time, WidgetTheme.timeText(dark))
-                    more.setTextColor(R.id.widget_title, WidgetTheme.primaryText(dark))
-                    more.setTextColor(R.id.widget_subtitle, WidgetTheme.secondaryText(dark))
-                    more.setTextViewText(R.id.widget_time, "…")
-                    more.setTextViewText(R.id.widget_title, "还有 ${items.size - shown.size} 项")
-                    more.setTextViewText(R.id.widget_subtitle, "点击打开查看全部")
-                    more.setInt(R.id.widget_color, "setBackgroundColor", WidgetTheme.accentText(dark))
-                    views.addView(R.id.widget_items, more)
+                views.setViewVisibility(R.id.widget_rows, View.VISIBLE)
+                val maxRows = ROW_IDS.size
+                val overflow = items.size > maxRows
+                val shown = if (overflow) items.take(maxRows - 1) else items.take(maxRows)
+                for (i in 0 until maxRows) {
+                    val rowId = ROW_IDS[i]
+                    val item = shown.getOrNull(i)
+                    if (item != null) {
+                        views.setViewVisibility(rowId, View.VISIBLE)
+                        views.setInt(BAR_IDS[i], "setBackgroundColor", item.color)
+                        views.setTextColor(TIME_IDS[i], WidgetTheme.timeText(dark))
+                        views.setTextColor(TITLE_IDS[i], WidgetTheme.primaryText(dark))
+                        views.setTextColor(SUB_IDS[i], WidgetTheme.secondaryText(dark))
+                        views.setTextViewText(TIME_IDS[i], item.time)
+                        views.setTextViewText(TITLE_IDS[i], item.title)
+                        views.setTextViewText(SUB_IDS[i], item.subtitle)
+                    } else if (overflow && i == maxRows - 1) {
+                        views.setViewVisibility(rowId, View.VISIBLE)
+                        views.setInt(BAR_IDS[i], "setBackgroundColor", WidgetTheme.accentText(dark))
+                        views.setTextColor(TIME_IDS[i], WidgetTheme.timeText(dark))
+                        views.setTextColor(TITLE_IDS[i], WidgetTheme.primaryText(dark))
+                        views.setTextColor(SUB_IDS[i], WidgetTheme.secondaryText(dark))
+                        views.setTextViewText(TIME_IDS[i], "…")
+                        views.setTextViewText(TITLE_IDS[i], "还有 ${items.size - shown.size} 项")
+                        views.setTextViewText(SUB_IDS[i], "点击打开查看全部")
+                    } else {
+                        views.setViewVisibility(rowId, View.GONE)
+                    }
                 }
             }
             mgr.updateAppWidget(widgetId, views)
         }
+
+        private val ROW_IDS = intArrayOf(R.id.widget_row_1, R.id.widget_row_2, R.id.widget_row_3, R.id.widget_row_4, R.id.widget_row_5)
+        private val BAR_IDS = intArrayOf(R.id.widget_bar_1, R.id.widget_bar_2, R.id.widget_bar_3, R.id.widget_bar_4, R.id.widget_bar_5)
+        private val TIME_IDS = intArrayOf(R.id.widget_time_1, R.id.widget_time_2, R.id.widget_time_3, R.id.widget_time_4, R.id.widget_time_5)
+        private val TITLE_IDS = intArrayOf(R.id.widget_title_1, R.id.widget_title_2, R.id.widget_title_3, R.id.widget_title_4, R.id.widget_title_5)
+        private val SUB_IDS = intArrayOf(R.id.widget_sub_1, R.id.widget_sub_2, R.id.widget_sub_3, R.id.widget_sub_4, R.id.widget_sub_5)
     }
 }

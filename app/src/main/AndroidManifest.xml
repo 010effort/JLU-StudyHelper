@@ -64,6 +64,7 @@
                 <action android:name="cn.jlu.schedule.action.WEEK_PREV" />
                 <action android:name="cn.jlu.schedule.action.WEEK_NEXT" />
                 <action android:name="cn.jlu.schedule.action.WEEK_CURRENT" />
+                <action android:name="cn.jlu.schedule.action.WEEK_TOGGLE" />
                 <action android:name="android.intent.action.DATE_CHANGED" />
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
