@@ -27,6 +27,12 @@ import cn.jlu.schedule.data.NoticeRepository
 import cn.jlu.schedule.data.NoticeSubscription
 import cn.jlu.schedule.data.ScheduleEvent
 import cn.jlu.schedule.data.SettingsData
+import cn.jlu.schedule.data.TeachEvalClient
+import cn.jlu.schedule.data.TeachEvalException
+import cn.jlu.schedule.data.TeachEvalSessionExpired
+import cn.jlu.schedule.data.TeachEvalWebBridge
+import cn.jlu.schedule.data.TeachEvalWebFetcher
+import cn.jlu.schedule.data.TeachingEvalTask
 import cn.jlu.schedule.data.UserData
 import cn.jlu.schedule.domain.GpaScheme
 import kotlinx.coroutines.Dispatchers
@@ -113,6 +119,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _evalProgress = MutableStateFlow("")
     val evalProgress: StateFlow<String> = _evalProgress.asStateFlow()
+
+    private val _teachSyncing = MutableStateFlow(false)
+    val teachSyncing: StateFlow<Boolean> = _teachSyncing.asStateFlow()
+
+    private var teachEvalClient: TeachEvalClient? = null
 
     private var qrJob: Job? = null
 
@@ -244,6 +255,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // 原生 OkHttp 登录得到的 Cookie 同步给内嵌 WebView（隐藏 WebView 的页面内请求依赖它）
             cas.syncJarToWebView()
             JwWebBridge.fetcher?.invalidate()
+            teachEvalClient = null
+            TeachEvalWebBridge.fetcher?.invalidate()
             val loginName = cas.normalizeUsername(username)
             // 姓名/学号/学院/现在年级来自「学生基本信息」
             val profile = runCatching { jw.fetchStudentProfile() }.getOrNull()
@@ -274,6 +287,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // 扫码会话来自真实浏览器 WebView，保留其原始 Cookie，不再用 jar 回写覆盖
             val ok = imported > 0 || cas.verifyPortalSession()
             JwWebBridge.fetcher?.invalidate()
+            teachEvalClient = null
+            TeachEvalWebBridge.fetcher?.invalidate()
             val rawName = usernameRaw.trim().let { if (it.isBlank()) "扫码用户" else cas.normalizeUsername(it) }
             // 姓名/学号/学院/现在年级来自「学生基本信息」；扫码无法拿到账号时用学号作为登录名
             val profile = runCatching { jw.fetchStudentProfile() }.getOrNull()
@@ -662,25 +677,132 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private suspend fun openTeachEvalClient(force: Boolean = false): TeachEvalClient {
+        val cached = teachEvalClient
+        if (!force && cached != null) return cached
+        val fetcher = TeachEvalWebBridge.fetcher
+            ?: throw TeachEvalSessionExpired("评教组件尚未就绪，请重启应用后重试")
+        withContext(Dispatchers.Main.immediate) {
+            runCatching {
+                cas.syncJarToWebView(
+                    listOf(
+                        "https://cas.jlu.edu.cn/",
+                        "https://ievaluate.jlu.edu.cn/",
+                        TeachEvalWebFetcher.ENTRY_URL
+                    )
+                )
+            }
+        }
+        val session = fetcher.fetchSession()
+        return TeachEvalClient(session).also { teachEvalClient = it }
+    }
+
+    private suspend fun <T> withTeachEval(block: suspend (TeachEvalClient) -> T): T {
+        val first = openTeachEvalClient()
+        return try {
+            block(first)
+        } catch (e: TeachEvalSessionExpired) {
+            teachEvalClient = null
+            TeachEvalWebBridge.fetcher?.invalidate()
+            val second = openTeachEvalClient(force = true)
+            try {
+                block(second)
+            } catch (e2: TeachEvalSessionExpired) {
+                throw TeachEvalSessionExpired("评教平台登录已失效，请重新登录教务后重试")
+            }
+        }
+    }
+
+    private fun teachEvalError(e: Exception): String =
+        (e.message ?: e.javaClass.simpleName).lineSequence().firstOrNull()?.take(100).orEmpty()
+
+    /** 从教学质量管理平台同步期末教师评价任务（展开到每位教师，区分待评价/已评价）。 */
+    fun syncTeachingEval() {
+        if (_teachSyncing.value || _evalRunning.value) return
+        viewModelScope.launch {
+            _teachSyncing.value = true
+            _evalProgress.value = "正在打开评教平台…"
+            try {
+                val tasks = withTeachEval { it.syncFinalTasks() }
+                repo.updateUser { it.copy(teachingEvalTasks = tasks) }
+                _evalProgress.value = "评教任务已更新"
+            } catch (e: Exception) {
+                val msg = teachEvalError(e)
+                _evalProgress.value = "同步失败：$msg"
+                _message.value = "同步评教任务失败：$msg"
+            } finally {
+                _teachSyncing.value = false
+            }
+        }
+    }
+
     fun runTeachBatch(template: String, onDone: () -> Unit) {
         val ids = _teachQueue.value
         if (ids.isEmpty() || _evalRunning.value) return
         viewModelScope.launch {
             _evalRunning.value = true
+            val scores = repo.user.value.teachTemplateScores
+            val comment = repo.user.value.teachTemplateComment
+            if (scores.isEmpty()) {
+                _evalProgress.value = "请先设置自定义评分模板"
+                _evalRunning.value = false
+                _teachQueue.value = emptyList()
+                onDone()
+                return@launch
+            }
             var success = 0
+            var fail = 0
+            val failures = ArrayList<String>()
+            var authAborted = false
             ids.forEachIndexed { idx, id ->
                 val task = user.value.teachingEvalTasks.firstOrNull { it.id == id } ?: return@forEachIndexed
+                if (task.status != "未评价") return@forEachIndexed
                 _evalProgress.value = "教师评教 ${idx + 1}/${ids.size}：${task.courseName} · ${task.teacher}"
-                delay(900)
-                repo.updateUser { u ->
-                    u.copy(
-                        teachingEvalTasks = u.teachingEvalTasks.map { if (it.id == id) it.copy(status = "已评价") else it },
-                        evalLogs = (u.evalLogs + EvalLog("log-${UUID.randomUUID()}", "教师评教", "${task.courseName}/${task.teacher}", "已提交（模板：$template）")).takeLast(20)
-                    )
+                if (authAborted) {
+                    fail++
+                    failures.add("${task.courseName}·${task.teacher}：登录已失效")
+                    return@forEachIndexed
                 }
-                success++
+                try {
+                    withTeachEval { client -> client.submitTask(task, scores, comment) }
+                    repo.updateUser { u ->
+                        u.copy(
+                            teachingEvalTasks = u.teachingEvalTasks.map {
+                                if (it.id == id) it.copy(status = "已评价") else it
+                            },
+                            evalLogs = (u.evalLogs + EvalLog(
+                                "log-${UUID.randomUUID()}", "教师评教",
+                                "${task.courseName}/${task.teacher}", "已提交（模板：$template）"
+                            )).takeLast(20)
+                        )
+                    }
+                    success++
+                } catch (e: TeachEvalSessionExpired) {
+                    fail++
+                    authAborted = true
+                    failures.add("${task.courseName}·${task.teacher}：${teachEvalError(e)}")
+                } catch (e: Exception) {
+                    fail++
+                    val msg = teachEvalError(e)
+                    failures.add("${task.courseName}·${task.teacher}：$msg")
+                    repo.updateUser { u ->
+                        u.copy(
+                            evalLogs = (u.evalLogs + EvalLog(
+                                "log-${UUID.randomUUID()}", "教师评教",
+                                "${task.courseName}/${task.teacher}", "提交失败：$msg"
+                            )).takeLast(20)
+                        )
+                    }
+                }
             }
-            _evalProgress.value = "教师评教完成：$success 条已提交"
+            _evalProgress.value = if (fail == 0) {
+                "教师评教完成：$success 条已提交"
+            } else {
+                "教师评教完成：$success 条成功，$fail 条失败"
+            }
+            if (fail > 0) {
+                _message.value = "评教提交失败：${failures.firstOrNull()?.take(80).orEmpty()}"
+            }
             _evalRunning.value = false
             _teachQueue.value = emptyList()
             onDone()
@@ -859,6 +981,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             android.webkit.CookieManager.getInstance().flush()
         }
         JwWebBridge.fetcher?.invalidate()
+        teachEvalClient = null
+        TeachEvalWebBridge.fetcher?.invalidate()
         repo.logout()
         _loginState.value = LoginState.Idle
         _sessionExpired.value = false

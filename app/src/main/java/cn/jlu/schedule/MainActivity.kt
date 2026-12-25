@@ -69,12 +69,15 @@ import cn.jlu.schedule.ui.NoticeDetailScreen
 import cn.jlu.schedule.ui.NoticesScreen
 import cn.jlu.schedule.data.JwWebBridge
 import cn.jlu.schedule.data.JwWebFetcher
+import cn.jlu.schedule.data.TeachEvalWebBridge
+import cn.jlu.schedule.data.TeachEvalWebFetcher
 import cn.jlu.schedule.ui.SettingsScreen
 import cn.jlu.schedule.ui.WebPageCache
 import cn.jlu.schedule.ui.WebPagesScreen
 
 class MainActivity : ComponentActivity() {
     private var jwFetcher: JwWebFetcher? = null
+    private var evalFetcher: TeachEvalWebFetcher? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -91,6 +94,14 @@ class MainActivity : ComponentActivity() {
         wv.isFocusable = false
         wv.isClickable = false
         addContentView(wv, ViewGroup.LayoutParams(1, 1))
+
+        // 评教移动端通过教务 CAS 会话自动登录；隐藏 WebView 仅用于完成跳转并读取 sessionStorage 中的 Token。
+        val eval = TeachEvalWebFetcher(this)
+        evalFetcher = eval
+        TeachEvalWebBridge.attach(eval)
+        eval.webView.isFocusable = false
+        eval.webView.isClickable = false
+        addContentView(eval.webView, ViewGroup.LayoutParams(1, 1))
     }
 
     override fun onDestroy() {
@@ -100,6 +111,12 @@ class MainActivity : ComponentActivity() {
             runCatching { f.destroy() }
         }
         jwFetcher = null
+        val ef = evalFetcher
+        if (ef != null) {
+            TeachEvalWebBridge.detach(ef)
+            runCatching { ef.destroy() }
+        }
+        evalFetcher = null
         super.onDestroy()
     }
 }

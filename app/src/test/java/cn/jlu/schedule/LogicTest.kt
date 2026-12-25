@@ -12,6 +12,8 @@ import cn.jlu.schedule.data.ScheduleAdjust
 import cn.jlu.schedule.data.Semester
 import cn.jlu.schedule.data.SettingsData
 import cn.jlu.schedule.data.UserData
+import cn.jlu.schedule.data.TeachEvalCrypto
+import cn.jlu.schedule.data.TeachEvalScoring
 import cn.jlu.schedule.domain.AcademicLogic
 import cn.jlu.schedule.domain.GpaLogic
 import cn.jlu.schedule.domain.GpaScheme
@@ -786,4 +788,51 @@ private object Fixtures {
         )
     }
 }
+}
+class TeachEvalLogicTest {
+    @Test fun requestEncryptionMatchesWebProtocol() {
+        // 期望值由离线 HAR 相同算法（AES-128-ECB + PKCS7 + "d^PrEK&c" 后缀）生成
+        assertEquals(
+            "qBldSt1dI1uF1B8L4OkpZ5PWPZI0SWI/Wuz4i72CUBb7XLrW7LoAGuS0i8N9jYHI",
+            TeachEvalCrypto.encryptRequest("{\"SystemParams\":{},\"RequestParams\":{}}")
+        )
+        assertEquals("3bheBStcLVz6/SPwobazBw==", TeachEvalCrypto.encryptRequest("hello"))
+    }
+
+    @Test fun rsaAuthKeyUsesPkcs1AndHexFormat() {
+        val kp = java.security.KeyPairGenerator.getInstance("RSA")
+        kp.initialize(1024)
+        val pair = kp.generateKeyPair()
+        val pub = pair.public as java.security.interfaces.RSAPublicKey
+        val hex = TeachEvalCrypto.rsaEncryptHex(
+            "2625861&55250210",
+            pub.publicExponent.toString(16),
+            pub.modulus.toString(16)
+        )
+        assertEquals(256, hex.length)
+        assertTrue(hex.all { it in '0'..'9' || it in 'a'..'f' })
+        val cipher = javax.crypto.Cipher.getInstance("RSA/ECB/PKCS1Padding")
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE, pair.private)
+        val plain = String(cipher.doFinal(hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()))
+        assertEquals("2625861&55250210", plain)
+    }
+
+    @Test fun scoreTemplateAndHighReasonThreshold() {
+        val rule = TeachEvalScoring.ReasonRule(
+            minScore = 70, minInclude = true,
+            maxScore = 95, maxInclude = true
+        )
+        val maxes = listOf(20, 15, 15, 20, 10, 10, 10)
+        val scores = TeachEvalScoring.chooseItemScores(listOf(19, 15, 14, 19, 9, 9, 9), maxes)
+        assertEquals(listOf(19, 15, 14, 19, 9, 9, 9), scores)
+        assertEquals(94, scores.sum())
+        assertFalse(TeachEvalScoring.needsEvaluateReason(94, rule))
+        assertTrue(TeachEvalScoring.needsEvaluateReason(95, rule))
+        assertTrue(TeachEvalScoring.needsHighReason(96, rule))
+        // 模板项少于评分题时沿用最后一项，且不超过每题上限
+        assertEquals(listOf(20, 15, 15, 20, 10, 10, 10), TeachEvalScoring.chooseItemScores(listOf(70), maxes))
+        val reason = TeachEvalScoring.buildEvaluateReason("", true, rule)
+        assertEquals("", reason)
+        assertEquals("教学认真负责", TeachEvalScoring.buildEvaluateReason(" 教学认真负责 ", true, rule))
+    }
 }

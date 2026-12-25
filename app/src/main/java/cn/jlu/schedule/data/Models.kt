@@ -126,7 +126,16 @@ data class TeachingEvalTask(
     val courseName: String,
     val teacher: String,
     val questionnaire: String = "期末评价问卷",
-    val status: String = "未评价"
+    val status: String = "未评价",
+    // 教学质量管理平台（ievaluate.jlu.edu.cn）任务标识
+    val taskId: String = "",
+    val questionnaireId: String = "",
+    val courseCode: String = "",
+    val detailId: String = "",
+    val teacherCode: String = "",
+    val evaType: String = "",
+    val startTime: String = "",
+    val endTime: String = ""
 )
 
 @Serializable

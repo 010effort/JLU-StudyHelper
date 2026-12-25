@@ -416,26 +416,16 @@ private fun FixedTextbookTemplateDialog(
 private fun TeachingEvalTab(vm: MainViewModel) {
     val user by vm.user.collectAsStateWithLifecycle()
     val running by vm.evalRunning.collectAsStateWithLifecycle()
+    val syncing by vm.teachSyncing.collectAsStateWithLifecycle()
     val progress by vm.evalProgress.collectAsStateWithLifecycle()
     var selected by remember { mutableStateOf(setOf<String>()) }
     var confirm by remember { mutableStateOf(false) }
     var showTemplateDialog by remember { mutableStateOf(false) }
-    var showWeb by remember { mutableStateOf(false) }
     val savedScores = user.teachTemplateScores
     val savedComment = user.teachTemplateComment
     val template = if (savedScores.isNotEmpty()) "自定义(${savedScores.joinToString("/")})" else "未设置"
     val pending = user.teachingEvalTasks.filter { it.status == "未评价" }
     val done = user.teachingEvalTasks.filter { it.status != "未评价" }
-
-    if (showWeb) {
-        TeachEvalWebPanel(
-            vm = vm,
-            scores = savedScores,
-            comment = savedComment,
-            onClose = { showWeb = false }
-        )
-        return
-    }
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Spacer(Modifier.height(10.dp)) }
@@ -446,14 +436,21 @@ private fun TeachingEvalTab(vm: MainViewModel) {
                     StatTile("已评价", done.size.toString(), "已完成", Modifier.weight(1f), MaterialTheme.colorScheme.tertiary)
                 }
                 Spacer(Modifier.height(8.dp))
-                Text("打开教务评教页面，进入教师问卷后按模板填写并提交；提交后不可修改。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    "从吉林大学教学质量管理平台同步期末教师评价问卷，按自定义成绩逐位提交。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = { vm.syncCookiesToWebView(); showWeb = true }) { Text("打开教务评教") }
+                Button(
+                    onClick = { vm.syncTeachingEval() },
+                    enabled = !syncing && !running
+                ) { Text(if (syncing) "同步中…" else "同步评教任务") }
                 Spacer(Modifier.height(8.dp))
                 Text("评分模板", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { showTemplateDialog = true }) { Text("自定义模板") }
+                    OutlinedButton(onClick = { showTemplateDialog = true }, enabled = !running) { Text("自定义模板") }
                     Text(
                         if (savedScores.isEmpty()) "未设置" else template,
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -461,10 +458,15 @@ private fun TeachingEvalTab(vm: MainViewModel) {
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(onClick = { selected = if (selected.size == pending.size) emptySet() else pending.map { it.id }.toSet() }) {
+                    OutlinedButton(onClick = {
+                        selected = if (selected.size == pending.size) emptySet() else pending.map { it.id }.toSet()
+                    }, enabled = pending.isNotEmpty() && !running) {
                         Text(if (selected.size == pending.size && pending.isNotEmpty()) "取消全选" else "全选待评")
                     }
-                    Button(enabled = selected.isNotEmpty() && !running && savedScores.isNotEmpty(), onClick = { confirm = true }) {
+                    Button(
+                        enabled = selected.isNotEmpty() && !running && savedScores.isNotEmpty(),
+                        onClick = { confirm = true }
+                    ) {
                         Text("评价（${selected.size}）")
                     }
                 }
@@ -479,31 +481,56 @@ private fun TeachingEvalTab(vm: MainViewModel) {
             val checked = t.id in selected
             SectionCard(modifier = Modifier.clickable { selected = if (checked) selected - t.id else selected + t.id }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = checked, onCheckedChange = { selected = if (checked) selected - t.id else selected + t.id })
+                    Checkbox(
+                        checked = checked,
+                        enabled = !running,
+                        onCheckedChange = { selected = if (checked) selected - t.id else selected + t.id }
+                    )
                     Column(Modifier.weight(1f)) {
-                        Text("${t.courseName} · ${t.teacher}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                        Text("${t.semester} · ${t.questionnaire}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            "${t.courseName.ifBlank { t.questionnaire }} · ${t.teacher.ifBlank { "未知教师" }}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            "${t.semester} · ${t.questionnaire}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (t.startTime.isNotBlank() || t.endTime.isNotBlank()) {
+                            Text(
+                                listOf(t.startTime, t.endTime).filter { it.isNotBlank() }.joinToString(" - "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                     Tag("未评价", MaterialTheme.colorScheme.secondary)
                 }
             }
         }
-        if (pending.isEmpty()) item { EmptyState("当前没有待评教学任务") }
-        item { Text("已完成", style = MaterialTheme.typography.titleMedium) }
-        items(done, key = { "done-" + it.id }) { t ->
-            SectionCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("${t.courseName} · ${t.teacher}", style = MaterialTheme.typography.bodyMedium)
-                        Text(t.semester, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (pending.isEmpty()) item { EmptyState("暂无待评价教师，点击「同步评教任务」从评教平台获取") }
+        if (done.isNotEmpty()) {
+            item { Text("已完成", style = MaterialTheme.typography.titleMedium) }
+            items(done, key = { "done-" + it.id }) { t ->
+                SectionCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${t.courseName} · ${t.teacher}", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "${t.semester} · ${t.questionnaire}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Tag(t.status, MaterialTheme.colorScheme.tertiary)
                     }
-                    Tag("已评价", MaterialTheme.colorScheme.tertiary)
                 }
             }
         }
         if (user.evalLogs.isNotEmpty()) {
             item { Text("评价日志", style = MaterialTheme.typography.titleMedium) }
-            items(user.evalLogs.reversed().take(5), key = { log -> log.id }) { log ->
+            items(user.evalLogs.reversed().take(20), key = { log -> log.id }) { log ->
                 SectionCard {
                     Text("${log.type} · ${log.target}", style = MaterialTheme.typography.bodyMedium)
                     Text(log.result, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -545,7 +572,7 @@ private fun TeachingEvalTab(vm: MainViewModel) {
 
 /**
  * 自定义评教模板：不提供“全项最高/合格”快捷选项，必须逐项输入每个评价成绩。
- * 默认 5 项，可增减；满分上限以实际评价页面每项 aria-valuemax 为准（填写时自动截断）。
+ * 模板成绩按问卷评分题顺序套用；模板总分达到 95 分及以上时必须填写评教原因，不提供默认原因。
  */
 @Composable
 private fun CustomScoreTemplateDialog(
@@ -562,16 +589,25 @@ private fun CustomScoreTemplateDialog(
         }
     }
     var comment by remember { mutableStateOf(initialComment.orEmpty()) }
-    val allFilled = scores.isNotEmpty() && scores.all { it.trim().toIntOrNull() != null }
+    val parsed = scores.map { it.trim().toIntOrNull() }
+    val allFilled = scores.isNotEmpty() && parsed.all { it != null }
+    val scoreTotal = parsed.filterNotNull().sum()
+    val needReason = allFilled && scoreTotal >= 95
+    val reasonMissing = needReason && comment.isBlank()
+    val canSave = allFilled && !reasonMissing
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
             Column(
-                Modifier.height(420.dp).verticalScroll(rememberScrollState()),
+                Modifier.height(460.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("请逐项输入各项评价成绩：", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    "请按评分题顺序逐项输入成绩，具体满分以问卷各题上限为准：",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 scores.forEachIndexed { i, v ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
@@ -587,19 +623,27 @@ private fun CustomScoreTemplateDialog(
                     }
                 }
                 OutlinedButton(onClick = { scores.add("") }, modifier = Modifier.fillMaxWidth()) { Text("＋ 新增评价项") }
-                if (initialComment != null) {
-                    OutlinedTextField(
-                        value = comment,
-                        onValueChange = { comment = it },
-                        label = { Text("评语（可选）") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+                OutlinedTextField(
+                    value = comment,
+                    onValueChange = { comment = it },
+                    label = { Text("评教原因（总分≥95 必填）") },
+                    isError = reasonMissing,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    if (reasonMissing) {
+                        "当前模板合计 $scoreTotal 分，达到 95 分及以上，必须填写评教原因。"
+                    } else {
+                        "总分达到 95 分及以上时必须填写原因，不提供默认原因。"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (reasonMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         },
         confirmButton = {
             Button(
-                enabled = allFilled,
+                enabled = canSave,
                 onClick = {
                     val list = scores.mapNotNull { it.trim().toIntOrNull() }
                     if (list.isNotEmpty()) onSave(list, comment)
@@ -608,141 +652,4 @@ private fun CustomScoreTemplateDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
     )
-}
-
-/** 内嵌教务「教学评价」页面（appShow 入口，携带 CAS 会话），并用自定义模板自动填写/提交当前问卷。 */
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun TeachEvalWebPanel(
-    vm: MainViewModel,
-    scores: List<Int>,
-    comment: String,
-    onClose: () -> Unit
-) {
-    val context = LocalContext.current
-    var status by remember { mutableStateOf("正在加载教务教学评价页面…") }
-    val webView = remember {
-        val wv = WebView(context)
-        wv.settings.javaScriptEnabled = true
-        wv.settings.domStorageEnabled = true
-        wv.settings.userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-        wv.settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-        val cm = CookieManager.getInstance()
-        cm.setAcceptCookie(true)
-        cm.setAcceptThirdPartyCookies(wv, true)
-        wv.webViewClient = WebViewClient()
-        vm.syncCookiesToWebView()
-        wv.loadUrl("https://iedu.jlu.edu.cn/jwapp/sys/emaphome/appShow.do?id=cd6212685e454a899d6c0b8dec288897")
-        wv
-    }
-    androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose { runCatching { webView.destroy() } }
-    }
-    fun evalJs(script: String, onResult: (String) -> Unit) {
-        webView.evaluateJavascript(script) { raw ->
-            val decoded = runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull() ?: raw.orEmpty()
-            onResult(decoded)
-        }
-    }
-    Column(Modifier.fillMaxSize().padding(horizontal = 10.dp)) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            TextButton(onClick = onClose) { Text("关闭评教") }
-            OutlinedButton(onClick = { webView.reload(); status = "正在重新加载…" }) { Text("刷新") }
-            OutlinedButton(onClick = {
-                val probe = """
-                    (function(){
-                      var inputs=Array.from(document.querySelectorAll('input.ant-input-number-input,[class*="ant-input-number-input"]'));
-                      var items=inputs.map(function(inp,i){
-                        var max=parseInt(inp.getAttribute('aria-valuemax')||inp.getAttribute('max')||'100',10)||100;
-                        return {i:i+1,max:max};
-                      });
-                      var tas=document.querySelectorAll('textarea').length;
-                      return JSON.stringify({ok:true,count:items.length,textareas:tas,items:items,url:location.href,title:document.title});
-                    })()
-                """.trimIndent()
-                evalJs(probe) { res ->
-                    status = runCatching {
-                        val o = JSONObject(res)
-                        val n = o.optInt("count", 0)
-                        val arr = o.optJSONArray("items")
-                        val maxInfo = ArrayList<String>()
-                        if (arr != null) for (i in 0 until arr.length()) {
-                            val it = arr.getJSONObject(i)
-                            maxInfo.add("第${it.optInt("i")}项满分${it.optInt("max")}")
-                        }
-                        if (n == 0) "当前页面未检测到评价成绩输入框：请先进入「我的任务」中某个教师的评价问卷"
-                        else "检测到 $n 项评价指标（${maxInfo.joinToString("，")}），文本框 ${o.optInt("textareas")} 个"
-                    }.getOrElse { "解析检测结果失败：${it.message}" }
-                }
-            }) { Text("检测评价项") }
-            Button(onClick = {
-                if (scores.isEmpty()) {
-                    status = "尚未设置模板，请先在上方「自定义模板」中填写成绩"
-                } else {
-                    val scoresJs = scores.joinToString(",", "[", "]")
-                    val commentJs = JSONObject.quote(comment)
-                    val fill = """
-                        (function(){
-                          function fire(el,t){try{el.dispatchEvent(new Event(t,{bubbles:true}));}catch(e){}}
-                          function setInput(inp,v){
-                            inp.focus();
-                            var setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
-                            setter.call(inp,String(v));
-                            fire(inp,'input');fire(inp,'change');fire(inp,'blur');
-                          }
-                          function setTextarea(ta,text){
-                            var setter=Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set;
-                            setter.call(ta,text);
-                            fire(ta,'input');fire(ta,'change');
-                          }
-                          var scores=$scoresJs;
-                          var comment=$commentJs;
-                          var inputs=Array.from(document.querySelectorAll('input.ant-input-number-input,[class*="ant-input-number-input"]'));
-                          if(!inputs.length){return JSON.stringify({ok:false,error:'未找到评价成绩输入框，请先进入具体教师的评价问卷页面'});}
-                          if(!scores.length){return JSON.stringify({ok:false,error:'尚未设置自定义评价成绩'});}
-                          for(var i=0;i<inputs.length;i++){
-                            var max=parseInt(inputs[i].getAttribute('aria-valuemax')||inputs[i].getAttribute('max')||'100',10)||100;
-                            var raw=scores[Math.min(i,scores.length-1)];
-                            setInput(inputs[i],Math.max(0,Math.min(max,raw)));
-                          }
-                          var tas=Array.from(document.querySelectorAll('textarea'));
-                          tas.forEach(function(ta){ if(comment && !ta.value) setTextarea(ta,comment); });
-                          try{
-                            var cards=Array.from(document.querySelectorAll('[class*="card_item"]'));
-                            var clicked=0;
-                            cards.forEach(function(c){
-                              var s=(c.getAttribute('style')||'').replace(/\s/g,'');
-                              if(clicked<3 && (s.indexOf('rgb(221,245,235)')>=0 || s.indexOf('221,245,235')>=0)){ c.click(); clicked++; }
-                            });
-                          }catch(e){}
-                          setTimeout(function(){
-                            var btn=document.querySelector('button[class*="submit"],button.ant-btn-primary');
-                            if(btn) btn.click();
-                            setTimeout(function(){
-                              var ta=document.querySelector('.ant-modal-content textarea');
-                              if(ta) setTextarea(ta, comment || '很好');
-                              setTimeout(function(){
-                                var ok=document.querySelector('.ant-modal-content .ant-btn-primary');
-                                if(ok) ok.click();
-                              },450);
-                            },1000);
-                          },700);
-                          return JSON.stringify({ok:true,count:inputs.length,textareas:tas.length});
-                        })()
-                    """.trimIndent()
-                    status = "正在按自定义模板填写并提交…"
-                    evalJs(fill) { res ->
-                        status = runCatching {
-                            val o = JSONObject(res)
-                            if (!o.optBoolean("ok", false)) "填写失败：${o.optString("error")}"
-                            else "已填写 ${o.optInt("count")} 项成绩并触发提交，请在页面确认结果（提交后不可修改）"
-                        }.getOrElse { "填写脚本执行异常：${it.message}" }
-                    }
-                }
-            }) { Text("按模板填写并提交") }
-        }
-        Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.height(4.dp))
-        AndroidView(factory = { webView }, modifier = Modifier.fillMaxWidth().weight(1f))
-    }
 }
