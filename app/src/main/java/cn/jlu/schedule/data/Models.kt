@@ -134,6 +134,7 @@ data class TeachingEvalTask(
     val detailId: String = "",
     val teacherCode: String = "",
     val evaType: String = "",
+    val evaCode: String = "",
     val startTime: String = "",
     val endTime: String = ""
 )
@@ -259,6 +260,7 @@ data class UserData(
     val textbooks: List<Textbook> = emptyList(),
     val textbookEvalTasks: List<TextbookEvalTask> = emptyList(),
     val teachingEvalTasks: List<TeachingEvalTask> = emptyList(),
+    val totalEvalTask: TeachingEvalTask? = null,
     val academic: AcademicOverview? = null,
     val academicCourses: List<AcademicCourse> = emptyList(),
     val classroomResults: List<ClassroomRoom> = emptyList(),

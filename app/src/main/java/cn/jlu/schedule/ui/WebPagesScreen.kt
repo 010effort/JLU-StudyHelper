@@ -148,6 +148,21 @@ private fun detachForReuse(wv: WebView) {
     )
 }
 
+/** 体育场馆参数获取教程。 */
+@Composable
+private fun SportsParamTutorial() {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text("参数获取教程", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        Text("1. 打开企业微信，进入「体育场馆预约」功能界面。", style = MaterialTheme.typography.bodySmall)
+        Text("2. 点击界面右上角菜单（三个点），选择「复制链接」。", style = MaterialTheme.typography.bodySmall)
+        Text("3. 回到本应用点击「从剪贴板粘贴」，会自动识别链接末尾的 userId。", style = MaterialTheme.typography.bodySmall)
+        Text("4. clubId 固定为 26，无需修改，点击「打开」即可进入预约页面。", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
 /** 体育场馆预约：clubId 固定为 26，userId 填写企业微信获取的码，可修改并保存。 */
 @Composable
 private fun SportsVenueTab(vm: MainViewModel, cache: WebPageCache) {
@@ -176,7 +191,14 @@ private fun SportsVenueTab(vm: MainViewModel, cache: WebPageCache) {
     if (loadedUrl.isBlank()) {
         Box(Modifier.fillMaxSize().padding(14.dp), contentAlignment = Alignment.Center) {
             if (!editing) {
-                OutlinedButton(onClick = { editing = true }) { Text("填写场馆参数") }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("体育场馆预约", style = MaterialTheme.typography.titleMedium)
+                    SportsParamTutorial()
+                    Button(onClick = { editing = true }) { Text("填写场馆参数") }
+                }
             }
         }
     } else {
@@ -188,9 +210,10 @@ private fun SportsVenueTab(vm: MainViewModel, cache: WebPageCache) {
             title = { Text("场馆参数") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SportsParamTutorial()
                     Text(
-                        "获取 userId：企业微信 → 体育场馆预约 → 右上角三个点 → 复制链接，链接最后部分即为 userId。一次填写长期有效，加密保存供后续使用。",
-                        style = MaterialTheme.typography.bodySmall,
+                        "一次填写长期有效，userId 会加密保存在本地供后续使用。",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     OutlinedTextField(

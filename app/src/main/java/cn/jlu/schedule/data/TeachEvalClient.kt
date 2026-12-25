@@ -54,15 +54,24 @@ private fun JSONObject.s(key: String): String {
 
 data class TeachEvalSession(
     var token: String,
-    val userCode: String,
+    var userCode: String,
     val realCode: String = "",
-    val universityCode: String = "10183",
-    val semester: String = "",
-    val isOpen: Boolean = false,
-    val clientId: String = UUID.randomUUID().toString().replace("-", "")
+    var universityCode: String = "10183",
+    var semester: String = "",
+    var isOpen: Boolean = false,
+    var clientId: String = "",
+    var clientType: Int = 1
 ) {
     val personCode: String get() = if (isOpen && realCode.isNotBlank()) realCode else userCode
+    var systemSnapshot: JSONObject? = null
+    var taskRequestTemplate: JSONObject? = null
+    val capturedTasksByStatus: MutableMap<String, JSONArray> = HashMap()
 }
+
+data class TeachEvalSyncResult(
+    val teacherTasks: List<TeachingEvalTask>,
+    val totalTask: TeachingEvalTask?
+)
 
 /** 与吉林大学教学质量管理平台（ievaluate.jlu.edu.cn）前端一致的协议加密。 */
 object TeachEvalCrypto {
@@ -77,6 +86,15 @@ object TeachEvalCrypto {
         val bytes = cipher.doFinal((json + REQUEST_SUFFIX).toByteArray(Charsets.UTF_8))
         return Base64.getEncoder().encodeToString(bytes)
     }
+
+    /** 解密抓取到的平台请求体，便于复用浏览器实际发送的 SystemParams/RequestParams。 */
+    fun decryptRequest(base64: String): String? = runCatching {
+        val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
+        val key = SecretKeySpec(AES_KEY.toByteArray(Charsets.UTF_8), "AES")
+        cipher.init(Cipher.DECRYPT_MODE, key)
+        val plain = String(cipher.doFinal(Base64.getDecoder().decode(base64.trim())), Charsets.UTF_8)
+        plain.removeSuffix(REQUEST_SUFFIX)
+    }.getOrNull()
 
     /** 与网页 N(e,t,n) 一致的 RSA/PKCS#1 v1.5 加密，返回小写十六进制串（无分隔符）。 */
     fun rsaEncryptHex(plain: String, exponentHex: String, modulusHex: String): String {
@@ -209,6 +227,7 @@ class TeachEvalWebFetcher(context: Context) {
             var loginSeenAt = 0L
             var lastHref = ""
             var lastText = ""
+            var found: TeachEvalSession? = null
             while (System.currentTimeMillis() < deadline) {
                 val raw = evaluateJs(PROBE_JS).orEmpty()
                 val probe = runCatching { JSONObject(raw) }.getOrNull()
@@ -225,16 +244,16 @@ class TeachEvalWebFetcher(context: Context) {
                             val university = user?.s("UniversityCode").orEmpty().ifBlank { "10183" }
                             val semester = user?.s("CurrentSemester").orEmpty().ifBlank { guessSemester() }
                             val isOpen = user?.optInt("isOpen", 0) == 1
-                            val visitorId = probe.s("clientId").ifBlank { UUID.randomUUID().toString().replace("-", "") }
-                            return@withContext TeachEvalSession(
+                            found = TeachEvalSession(
                                 token = token,
                                 userCode = code.ifBlank { realCode },
                                 realCode = realCode,
                                 universityCode = university,
                                 semester = semester,
                                 isOpen = isOpen,
-                                clientId = visitorId
+                                clientId = probe.s("clientId")
                             )
+                            break
                         }
                     }
                     lastHref = probe.s("href")
@@ -255,15 +274,113 @@ class TeachEvalWebFetcher(context: Context) {
                 }
                 delay(450L)
             }
-            val hint = when {
-                lastHref.contains("/tpass/login", true) || lastText.contains("用户名") ->
-                    "评教平台登录已失效，请重新登录教务后重试"
-                else -> "打开评教平台超时，请检查网络后重试"
+            val base = found
+            if (base == null) {
+                val hint = when {
+                    lastHref.contains("/tpass/login", true) || lastText.contains("用户名") ->
+                        "评教平台登录已失效，请重新登录教务后重试"
+                    else -> "打开评教平台超时，请检查网络后重试"
+                }
+                throw TeachEvalSessionExpired(hint)
             }
-            throw TeachEvalSessionExpired(hint)
+            return@withContext base
         }
     }
 
+    /** 让 WebView 中的真实页面自己请求一次任务列表，捕获其请求参数与响应，避免原生参数与服务端不一致。 */
+    private suspend fun captureSpaRequests(session: TeachEvalSession): TeachEvalSession {
+        return try {
+            evaluateJs(HOOK_JS)
+            val gotPending = captureTaskList(session, "UnFinished", "#/my-task/main/UnFinished", 14_000L)
+            if (gotPending) {
+                delay(400L)
+                captureTaskList(session, "Finished", "#/my-task/main/Finished", 8_000L)
+            }
+            session
+        } catch (_: Exception) {
+            session
+        }
+    }
+
+    private suspend fun readPageLog(): JSONArray {
+        val raw = evaluateJs(
+            "(function(){try{return JSON.stringify(window.__jluEvalLog||[]);}catch(e){return '[]';}})()"
+        ).orEmpty()
+        return runCatching { JSONArray(raw) }.getOrNull() ?: JSONArray()
+    }
+
+    private suspend fun captureTaskList(session: TeachEvalSession, status: String, hash: String, timeoutMs: Long): Boolean {
+        val before = readPageLog().length()
+        evaluateJs(
+            """
+            (function(){
+              try {
+                var t=${JSONObject.quote(hash)};
+                if (location.hash === t) {
+                  location.hash = '#/home/homepage/main';
+                  setTimeout(function(){ location.hash = t; }, 350);
+                } else {
+                  location.hash = t;
+                }
+              } catch (e) {}
+              return true;
+            })()
+            """.trimIndent()
+        )
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val log = readPageLog()
+            for (i in before until log.length()) {
+                val entry = log.optJSONObject(i) ?: continue
+                if (!entry.optString("u").contains("GetMyTaskItemByAnswerStatus")) continue
+                val respText = entry.optString("r")
+                if (respText.isBlank()) continue
+                val resp = runCatching { JSONObject(respText) }.getOrNull() ?: continue
+                var reqStatus = status
+                var applied = false
+                val plain = TeachEvalCrypto.decryptRequest(entry.optString("b"))
+                if (plain != null) {
+                    val req = runCatching { JSONObject(plain) }.getOrNull()
+                    if (req != null) {
+                        reqStatus = req.optJSONObject("RequestParams")?.s("Status").orEmpty().ifBlank { status }
+                        applyCapturedRequest(session, req, resp)
+                        applied = true
+                    }
+                }
+                if (!applied) {
+                    resp.s("Token").takeIf { it.isNotBlank() }?.let { session.token = it }
+                }
+                val value = resp.opt("Value")
+                val items = when (value) {
+                    is JSONArray -> value
+                    is JSONObject -> value.optJSONArray("Items") ?: JSONArray()
+                    else -> null
+                }
+                if (items != null) session.capturedTasksByStatus[reqStatus] = items
+                if (reqStatus == status) return true
+            }
+            delay(400L)
+        }
+        return false
+    }
+
+    private fun applyCapturedRequest(session: TeachEvalSession, req: JSONObject, resp: JSONObject) {
+        val sp = req.optJSONObject("SystemParams")
+        if (sp != null) {
+            session.systemSnapshot = JSONObject(sp.toString())
+            sp.s("Token").takeIf { it.isNotBlank() }?.let { session.token = it }
+            sp.s("UserCode").takeIf { it.isNotBlank() }?.let { session.userCode = it }
+            sp.s("UniversityCode").takeIf { it.isNotBlank() }?.let { session.universityCode = it }
+            sp.s("Semester").takeIf { it.isNotBlank() }?.let { session.semester = it }
+            sp.s("ClientId").takeIf { it.isNotBlank() }?.let { session.clientId = it }
+            val ct = sp.optInt("ClientType", 0)
+            if (ct > 0) session.clientType = ct
+        }
+        req.optJSONObject("RequestParams")?.let {
+            session.taskRequestTemplate = JSONObject(it.toString())
+        }
+        resp.s("Token").takeIf { it.isNotBlank() }?.let { session.token = it }
+    }
     fun invalidate() {
         val action = Runnable {
             runCatching {
@@ -290,6 +407,62 @@ class TeachEvalWebFetcher(context: Context) {
         const val SPA_URL = "https://ievaluate.jlu.edu.cn/wx/ver4.7.1/index.html?v=4.7.1"
         const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+
+        private val HOOK_JS = """
+            (function(){
+              if (window.__jluEvalHookInstalled) return true;
+              window.__jluEvalHookInstalled = true;
+              window.__jluEvalLog = [];
+              var push = function(entry){
+                try {
+                  window.__jluEvalLog.push(entry);
+                  if (window.__jluEvalLog.length > 40) window.__jluEvalLog.shift();
+                } catch (e) {}
+              };
+              var XO = XMLHttpRequest.prototype.open;
+              var XS = XMLHttpRequest.prototype.send;
+              XMLHttpRequest.prototype.open = function(m, u){
+                try { this.__jluM = m; this.__jluU = u; } catch (e) {}
+                return XO.apply(this, arguments);
+              };
+              XMLHttpRequest.prototype.send = function(b){
+                var xhr = this;
+                var entry = {
+                  m: xhr.__jluM || '',
+                  u: String(xhr.__jluU || ''),
+                  b: (typeof b === 'string' ? b : ''),
+                  s: 0,
+                  r: ''
+                };
+                push(entry);
+                try {
+                  xhr.addEventListener('loadend', function(){
+                    entry.s = xhr.status || 0;
+                    try { entry.r = xhr.responseText || ''; } catch (e) {}
+                  });
+                } catch (e) {}
+                return XS.apply(this, arguments);
+              };
+              if (window.fetch) {
+                var OF = window.fetch;
+                window.fetch = function(input, init){
+                  var u = (typeof input === 'string') ? input : ((input && input.url) || '');
+                  var b = (init && typeof init.body === 'string') ? init.body : '';
+                  var entry = { m: (init && init.method) || 'GET', u: String(u), b: b, s: 0, r: '' };
+                  push(entry);
+                  return OF.apply(this, arguments).then(function(resp){
+                    try {
+                      entry.s = resp.status;
+                      var cl = resp.clone();
+                      cl.text().then(function(t){ entry.r = t; });
+                    } catch (e) {}
+                    return resp;
+                  });
+                };
+              }
+              return true;
+            })()
+        """.trimIndent()
 
         private val PROBE_JS = """
             (function(){
@@ -343,19 +516,35 @@ class TeachEvalClient(
 
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
-    private fun buildSystemParams(apiName: String, serviceType: String?, semester: String?): JSONObject {
+    private fun buildSystemParams(
+        apiName: String,
+        serviceType: String?,
+        semester: String?,
+        pageContext: JSONObject?
+    ): JSONObject {
         val sp = JSONObject()
+        val base = session.systemSnapshot
+        if (base != null) {
+            val keys = base.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = base.opt(k)
+                if (v != null && v != JSONObject.NULL) sp.put(k, v)
+            }
+        } else {
+            sp.put("DegreeLevel", 0)
+        }
         val sem = (semester ?: session.semester).trim()
-        if (sem.isNotBlank() && sem != "null") sp.put("Semester", sem)
-        sp.put("DegreeLevel", 0)
+        if (sem.isNotBlank() && sem != "null") sp.put("Semester", sem) else sp.remove("Semester")
         sp.put("Token", session.token)
         sp.put("UserCode", session.personCode)
         sp.put("UniversityCode", session.universityCode.ifBlank { "10183" })
         sp.put("ClientTime", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).format(Date()))
-        sp.put("ClientId", session.clientId)
-        sp.put("ClientType", 1)
-        if (!serviceType.isNullOrBlank()) sp.put("SERVICE_TYPE", serviceType)
+        if (session.clientId.isNotBlank()) sp.put("ClientId", session.clientId) else sp.remove("ClientId")
+        sp.put("ClientType", session.clientType)
+        if (serviceType.isNullOrBlank()) sp.remove("SERVICE_TYPE") else sp.put("SERVICE_TYPE", serviceType)
         sp.put("ApiName", apiName)
+        if (pageContext != null) sp.put("PageContext", pageContext) else sp.remove("PageContext")
         sp.put("RequestOriginPageAddress", "${TeachEvalWebFetcher.SPA_URL}#/my-task/main/UnFinished")
         return sp
     }
@@ -376,9 +565,25 @@ class TeachEvalClient(
         semester: String? = null
     ): JSONObject = lock.withLock {
         withContext(Dispatchers.IO) {
+            // 与网页 R(e) 一致：PageContext 属于 SystemParams，不放在 RequestParams 中
+            val rawParams = requestParams as? JSONObject
+            val pageContext = rawParams?.optJSONObject("PageContext")
+            val cleanParams: Any = if (rawParams != null) {
+                val clean = JSONObject()
+                val keys = rawParams.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    if (k == "PageContext") continue
+                    val v = rawParams.opt(k)
+                    if (v != null && v != JSONObject.NULL) clean.put(k, v)
+                }
+                clean
+            } else {
+                requestParams ?: JSONObject()
+            }
             val bodyObj = JSONObject()
-            bodyObj.put("SystemParams", buildSystemParams(apiName, serviceType, semester))
-            bodyObj.put("RequestParams", requestParams ?: JSONObject())
+            bodyObj.put("SystemParams", buildSystemParams(apiName, serviceType, semester, pageContext))
+            bodyObj.put("RequestParams", cleanParams)
             val encrypted = TeachEvalCrypto.encryptRequest(bodyObj.toString())
             val request = Request.Builder()
                 .url(urlFor(apiName, serviceType))
@@ -438,10 +643,19 @@ class TeachEvalClient(
         var page = 1
         while (page <= 5) {
             val pageParams = JSONObject()
-                .put("Status", status)
-                .put("Source", "wx")
-                .put("IsIncludeHistorySemester", 1)
-                .put("PageContext", JSONObject().put("PageIndex", page).put("PageSize", 50))
+            val tpl = session.taskRequestTemplate
+            if (tpl != null) {
+                val keys = tpl.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = tpl.opt(k)
+                    if (v != null && v != JSONObject.NULL) pageParams.put(k, v)
+                }
+            }
+            pageParams.put("Status", status)
+            pageParams.put("Source", "wx")
+            pageParams.put("IsIncludeHistorySemester", 1)
+            pageParams.put("PageContext", JSONObject().put("PageIndex", page).put("PageSize", 50))
             val sem = (semester ?: session.semester).trim()
             if (sem.isNotBlank() && sem != "null") pageParams.put("Semester", sem)
             val json = call("Mycos.JP.MyTask.MyTask.GetMyTaskItemByAnswerStatus", pageParams, null, semester)
@@ -451,7 +665,7 @@ class TeachEvalClient(
             val total = (value as? JSONObject)?.optInt("TotalCount", -1) ?: -1
             if (list.isEmpty()) break
             if (total >= 0 && all.size >= total) break
-            if (list.size < 200) break
+            if (list.size < 50) break
             page++
         }
         return all
@@ -475,11 +689,16 @@ class TeachEvalClient(
     ): List<JSONObject> {
         val params = JSONObject()
             .put("TaskId", taskId)
-            .put("EvaType", evaType)
+            .put("EvaType", evaType.toIntOrNull() ?: evaType)
             .put("EvaCode", "Final")
             .put("StatusNew", statusNew)
             .put("PageContext", JSONObject().put("PageIndex", 1).put("PageSize", 200))
-        val json = call("FinalMyTask/GetMyTaskItemDetailAsync", params, "questionnaire", semester)
+        val api = if (statusNew == 2) {
+            "FinalMyTask/GetMyTaskItemDetailHadAnswerAsync"
+        } else {
+            "FinalMyTask/GetMyTaskItemDetailAsync"
+        }
+        val json = call(api, params, "questionnaire", semester)
         return itemsFrom(json.opt("Value"))
     }
 
@@ -508,14 +727,13 @@ class TeachEvalClient(
         detailId: String,
         semester: String?
     ): JSONObject {
-        val qid = questionnaireId.toIntOrNull()
+        // 期末评教题目模板：与网页通用答卷组件一致，Final 类型走 GetFinalQuestionnaireAsync。
+        // GetFinalQuestionnaireAnswerAsync 只返回已填写/草稿答案，未评价时 Items 为空。
+        val qid: Any = questionnaireId.toIntOrNull() ?: questionnaireId
         val params = JSONObject()
-            .put("QuestionnaireId", qid ?: questionnaireId)
-            .put("PersonCode", session.personCode)
             .put("QuestionnaireType", "Final")
-            .put("Id", qid ?: header.opt("Id") ?: questionnaireId)
-            .put("DetailId", detailId.toLongOrNull() ?: detailId)
-        val json = call("FinalTaskAndQuestionnaire/GetFinalQuestionnaireAnswerAsync", params, "questionnaire", semester)
+            .put("Id", qid)
+        val json = call("FinalTaskAndQuestionnaire/GetFinalQuestionnaireAsync", params, "questionnaire", semester)
         return json.optJSONObject("Value")
             ?: throw TeachEvalException(json.s("Message").ifBlank { "未获取到评教问卷内容" })
     }
@@ -523,18 +741,46 @@ class TeachEvalClient(
     /**
      * 同步所有期末教师评价任务，展开为“课程 + 教师”条目；仅 AnswerStatus=0 的为待评价。
      */
-    suspend fun syncFinalTasks(): List<TeachingEvalTask> {
+    suspend fun syncFinalTasks(): TeachEvalSyncResult {
         val out = LinkedHashMap<String, TeachingEvalTask>()
+        var totalTask: TeachingEvalTask? = null
         for (status in listOf("UnFinished", "Finished")) {
-            val tasks = if (status == "UnFinished") {
-                fetchTasks(status)
-            } else {
-                runCatching { fetchTasks(status) }.getOrElse { e ->
+            val captured = session.capturedTasksByStatus[status]
+            val tasks = when {
+                captured != null -> itemsFrom(captured)
+                status == "UnFinished" -> fetchTasks(status)
+                else -> runCatching { fetchTasks(status) }.getOrElse { e ->
                     if (e is TeachEvalSessionExpired) throw e
                     emptyList()
                 }
             }
             for (task in tasks) {
+                val evaTypeRaw = task.s("EvaType")
+                val evaCodeRaw = task.s("EvaCode")
+                val questionnaireNameRaw = task.s("QuestionnaireName")
+                val isTotal = evaTypeRaw == "7" || evaCodeRaw.equals("D11069_3244", true) ||
+                    questionnaireNameRaw.contains("总评")
+                if (isTotal) {
+                    val tqid = task.s("QuestionnaireId").ifBlank { task.s("Id") }
+                    if (tqid.isNotBlank() && (status == "UnFinished" || totalTask == null)) {
+                        val tsem = task.s("Semester").ifBlank { session.semester }
+                        totalTask = TeachingEvalTask(
+                            id = "total|$tqid",
+                            semester = tsem,
+                            courseName = questionnaireNameRaw.ifBlank { "教学质量总评表" },
+                            teacher = "",
+                            questionnaire = questionnaireNameRaw.ifBlank { "教学质量总评表" },
+                            status = if (status == "UnFinished") "未评价" else "已评价",
+                            taskId = task.s("TaskId"),
+                            questionnaireId = tqid,
+                            evaType = evaTypeRaw.ifBlank { "7" },
+                            evaCode = evaCodeRaw.ifBlank { "D11069_3244" },
+                            startTime = task.s("StartTime"),
+                            endTime = task.s("EndTime")
+                        )
+                    }
+                    continue
+                }
                 if (!isFinalTask(task)) continue
                 val taskId = task.s("TaskId").ifBlank { task.s("Id") }
                 if (taskId.isBlank()) continue
@@ -558,15 +804,18 @@ class TeachEvalClient(
                     val courseCode = row.s("CourseCode").ifBlank { task.s("CourseCode") }
                     val courseName = row.s("CourseName").ifBlank { task.s("CourseName") }.ifBlank { task.s("QuestionnaireName") }
                     val rowSemester = row.s("Semester").ifBlank { taskSemester }
+                    // 课程级评教条目自带各自的问卷 ID（如 20），不能使用任务列表里的汇总问卷 ID（如 16）
+                    val rowQid = row.s("QuestionnaireId").ifBlank { row.s("QId") }.ifBlank { qid }
                     var expanded = false
 
                     if (courseCode.isNotBlank()) {
-                        val header = runCatching { fetchHeader(taskId, qid, courseCode, rowSemester) }.getOrElse { e ->
+                        val header = runCatching { fetchHeader(taskId, rowQid, courseCode, rowSemester) }.getOrElse { e ->
                             if (e is TeachEvalSessionExpired) throw e
                             null
                         }
                         if (header != null) {
                             val qName = header.s("Name").ifBlank { task.s("QuestionnaireName") }
+                            val headerQid = rowQid.ifBlank { header.s("Id") }.ifBlank { qid }
                             val courses = header.optJSONArray("CourseList") ?: JSONArray()
                             for (ci in 0 until courses.length()) {
                                 val cObj = courses.optJSONObject(ci) ?: continue
@@ -592,7 +841,7 @@ class TeachEvalClient(
                                         questionnaire = qName,
                                         status = label,
                                         taskId = taskId,
-                                        questionnaireId = qid.ifBlank { header.s("Id") },
+                                        questionnaireId = headerQid,
                                         courseCode = cCourseCode.ifBlank { courseCode },
                                         detailId = detailId,
                                         teacherCode = tObj.s("TeacherCode"),
@@ -625,7 +874,7 @@ class TeachEvalClient(
                             questionnaire = task.s("QuestionnaireName"),
                             status = label,
                             taskId = taskId,
-                            questionnaireId = qid.ifBlank { row.s("QuestionnaireId") },
+                            questionnaireId = rowQid.ifBlank { row.s("QuestionnaireId") },
                             courseCode = courseCode,
                             detailId = detailId,
                             teacherCode = row.s("TeacherCode"),
@@ -637,7 +886,142 @@ class TeachEvalClient(
                 }
             }
         }
-        return out.values.toList()
+        return TeachEvalSyncResult(out.values.toList(), totalTask)
+    }
+
+    private suspend fun fetchTotalHeader(task: TeachingEvalTask): JSONObject {
+        val qid = task.questionnaireId.toIntOrNull() ?: task.questionnaireId
+        val evaCode = task.evaCode.ifBlank { "D11069_3244" }
+        val params = JSONObject()
+            .put("PersonCode", session.personCode)
+            .put("QuestionnaireId", qid)
+            .put("QId", qid)
+            .put("QuestionnaireType", evaCode)
+            .put("EvaluationRole", 1)
+        if (task.taskId.isNotBlank()) params.put("TaskId", task.taskId)
+        val json = call("Mycos.JP.Questionnaire.GetStudentQuestionnaireHeader", params, null, task.semester)
+        return json.optJSONObject("Value")
+            ?: throw TeachEvalException(json.s("Message").ifBlank { "未获取到总评问卷信息" })
+    }
+
+    private suspend fun fetchTotalQuestionnaire(task: TeachingEvalTask): JSONObject {
+        val qid = task.questionnaireId.toIntOrNull() ?: task.questionnaireId
+        val evaCode = task.evaCode.ifBlank { "D11069_3244" }
+        val params = JSONObject()
+            .put("QuestionnaireType", evaCode)
+            .put("Id", qid)
+        val json = call("Mycos.JP.Questionnaire.GetQuestionnaire", params, null, task.semester)
+        return json.optJSONObject("Value")
+            ?: throw TeachEvalException(json.s("Message").ifBlank { "未获取到总评问卷题目" })
+    }
+
+    /**
+     * 提交教学质量总评：2 个满意度单选、1 个建议文本（可选）、4 个 0~10 认同度打分。
+     * 与网页详情页一致使用 GetStudentQuestionnaireHeader + GetQuestionnaire + Mycos.JP.Questionnaire.SaveAnswer。
+     */
+    suspend fun submitTotalEval(
+        task: TeachingEvalTask,
+        firstChoice: Int,
+        secondChoice: Int,
+        suggestion: String,
+        scores: List<Int>
+    ): String {
+        val startedAt = System.currentTimeMillis()
+        if (task.questionnaireId.isBlank()) throw TeachEvalException("总评任务缺少问卷编号，请重新同步")
+        val header = fetchTotalHeader(task)
+        val ansStatus = header.optInt("AnswerStatus", 0)
+        if (ansStatus == 2 || ansStatus == 3) return "已评价"
+        val detailId = header.s("DetailId")
+        if (detailId.isBlank()) throw TeachEvalException("总评任务缺少答卷编号，请重新同步")
+        val questionnaire = fetchTotalQuestionnaire(task)
+
+        val items = ArrayList<JSONObject>()
+        val rawItems = questionnaire.optJSONArray("Items") ?: JSONArray()
+        for (i in 0 until rawItems.length()) rawItems.optJSONObject(i)?.let { items.add(it) }
+        items.sortWith(compareBy<JSONObject> { it.optInt("SortNumber", 0) }.thenBy { it.optLong("Id") })
+
+        val singles = items.filter { it.optInt("SubjectType", 0) == 1 }
+        if (singles.size < 2) throw TeachEvalException("总评问卷题目结构异常（缺少满意度单选）")
+        fun validOption(item: JSONObject, choice: Int): Boolean {
+            val opts = item.optJSONObject("Props")?.optJSONObject("Items")?.optJSONArray("Options") ?: return false
+            for (i in 0 until opts.length()) if (opts.optJSONObject(i)?.optInt("Id") == choice) return true
+            return false
+        }
+        if (!validOption(singles[0], firstChoice) || !validOption(singles[1], secondChoice)) {
+            throw TeachEvalException("请选择学院和学校教学管理工作的满意度")
+        }
+
+        val subjects = JSONArray()
+        subjects.put(
+            JSONObject().put("SubjectId", singles[0].optLong("Id"))
+                .put("SubjectItems", JSONArray().put(JSONObject().put("OptionId", firstChoice)))
+        )
+        subjects.put(
+            JSONObject().put("SubjectId", singles[1].optLong("Id"))
+                .put("SubjectItems", JSONArray().put(JSONObject().put("OptionId", secondChoice)))
+        )
+
+        val suggestionTitle = suggestion.trim()
+        if (suggestionTitle.isNotEmpty()) {
+            val textItem = items.firstOrNull { it.optInt("SubjectType", 0) == 4 || it.optInt("SubjectType", 0) == 0 }
+            if (textItem != null) {
+                val optionId = firstOptionId(textItem)
+                subjects.put(
+                    JSONObject().put("SubjectId", textItem.optLong("Id"))
+                        .put(
+                            "SubjectItems",
+                            JSONArray().put(
+                                JSONObject().put("OptionId", optionId)
+                                    .put("ItemValue", suggestionTitle.take(3000))
+                            )
+                        )
+                )
+            }
+        }
+
+        val markItems = items.filter { it.optInt("SubjectType", 0) == 7 }
+        if (markItems.size < 4) throw TeachEvalException("总评问卷题目结构异常（缺少认同度打分）")
+        for (i in 0 until markItems.size) {
+            val item = markItems[i]
+            val max = scoreMax(item).let { if (it in 1..10) it else 10 }
+            val raw = scores.getOrNull(i) ?: throw TeachEvalException("请填写全部 4 项认同度得分")
+            val score = raw.coerceIn(0, max)
+            subjects.put(
+                JSONObject().put("SubjectId", item.optLong("Id"))
+                    .put(
+                        "SubjectItems",
+                        JSONArray().put(
+                            JSONObject().put("OptionId", firstOptionId(item))
+                                .put("ItemScore", score)
+                                .put("ItemValue", "")
+                        )
+                    )
+            )
+        }
+
+        val evaCode = task.evaCode.ifBlank { "D11069_3244" }
+        val qid = task.questionnaireId.toIntOrNull() ?: task.questionnaireId
+        val version = questionnaire.optInt("Version", header.optInt("Version", 1)).let { if (it > 0) it else 1 }
+        val authKey = rsaPublicKey().let { (exp, mod) ->
+            TeachEvalCrypto.rsaEncryptHex("$detailId&${session.personCode}", exp, mod)
+        }
+        val params = JSONObject()
+        params.put("DetailId", detailId.toLongOrNull() ?: detailId)
+        params.put("QuestionnaireId", qid)
+        params.put("QuestionnaireType", evaCode)
+        params.put("Version", version)
+        params.put("PersonCode", session.personCode)
+        params.put("TotalAnsweredSecond", max(1, ((System.currentTimeMillis() - startedAt) / 1000L).toInt()))
+        params.put("ClientType", 1)
+        params.put("Subjects", subjects)
+        params.put("AuthKey", authKey)
+        params.put("IsChange", 0)
+
+        val resp = call("Mycos.JP.Questionnaire.SaveAnswer", params, null, task.semester)
+        val value = resp.opt("Value")
+        val ok = value == true || value?.toString() == "true" || resp.optBoolean("Value", false)
+        if (!ok) throw TeachEvalException(resp.s("Message").ifBlank { "总评提交未成功" })
+        return "已评价"
     }
 
     private suspend fun rsaPublicKey(): Pair<String, String> {
@@ -809,12 +1193,18 @@ class TeachEvalClient(
         return BuiltAnswers(subjects, totalScore, textUsed)
     }
 
-    /** 提交单个教师的期末评价；模板成绩按评分题顺序套用，若达到高分/低分阈值自动附带评价原因。 */
-    suspend fun submitTask(task: TeachingEvalTask, templateScores: List<Int>, comment: String): String {
+    /** 提交单个教师的期末评价；模板成绩按评分题顺序套用，若达到高分/低分阈值使用提交时单独填写的原因。 */
+    suspend fun submitTask(
+        task: TeachingEvalTask,
+        templateScores: List<Int>,
+        comment: String,
+        reason: String = ""
+    ): String {
         val startedAt = System.currentTimeMillis()
         if (task.detailId.isBlank()) throw TeachEvalException("任务缺少教师评教编号，请重新同步")
         if (task.courseCode.isBlank()) throw TeachEvalException("任务缺少课程代码，请重新同步")
         if (task.questionnaireId.isBlank()) throw TeachEvalException("任务缺少问卷编号，请重新同步")
+        if (comment.trim().isBlank()) throw TeachEvalException("请先填写对课程或老师的建议")
 
         val header = fetchHeader(task.taskId, task.questionnaireId, task.courseCode, task.semester)
         // 以最新 Header 中的状态为准：若已不是待评价则跳过提交
@@ -860,15 +1250,15 @@ class TeachEvalClient(
 
         if (header.optInt("IsScore", 1) == 1 && TeachEvalScoring.needsEvaluateReason(built.totalScore, rule)) {
             val high = TeachEvalScoring.needsHighReason(built.totalScore, rule)
-            val reason = TeachEvalScoring.buildEvaluateReason(comment, high, rule)
-            if (reason.isBlank()) {
+            val reasonText = TeachEvalScoring.buildEvaluateReason(reason, high, rule)
+            if (reasonText.isBlank()) {
                 val label = if (high) "高分" else "低分"
-                throw TeachEvalException("评教总分触发${label}评价原因要求，请先在自定义模板中填写评教原因")
+                throw TeachEvalException("评教总分触发${label}评价原因要求，请先在提交弹窗中填写评教原因")
             }
-            if (rule.isSetTxtNum && rule.maxTxtNum > 0 && reason.length < rule.maxTxtNum) {
+            if (rule.isSetTxtNum && rule.maxTxtNum > 0 && reasonText.length < rule.maxTxtNum) {
                 throw TeachEvalException("评教原因不少于 ${rule.maxTxtNum} 字")
             }
-            params.put("QTResultValue", JSONObject().put("EvaluateReason", reason).toString())
+            params.put("QTResultValue", JSONObject().put("EvaluateReason", reasonText).toString())
         }
 
         val resp = call("Mycos.JP.Questionnaire.SaveAnswer", params, null, task.semester)

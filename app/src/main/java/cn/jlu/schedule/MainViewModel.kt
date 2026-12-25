@@ -693,12 +693,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
-        var session = fetcher.fetchSession()
+        val session = fetcher.fetchSession()
         if (session.userCode.isBlank() && session.realCode.isBlank()) {
             val u = repo.user.value
             val fallback = u.studentId.ifBlank { u.account?.studentNo.orEmpty() }
                 .ifBlank { u.account?.loginName.orEmpty() }
-            if (fallback.isNotBlank()) session = session.copy(userCode = fallback)
+            if (fallback.isNotBlank()) session.userCode = fallback
         }
         return TeachEvalClient(session).also { teachEvalClient = it }
     }
@@ -729,8 +729,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _teachSyncing.value = true
             _evalProgress.value = "正在打开评教平台…"
             try {
-                val tasks = withTeachEval { it.syncFinalTasks() }
-                repo.updateUser { it.copy(teachingEvalTasks = tasks) }
+                val result = withTeachEval { it.syncFinalTasks() }
+                repo.updateUser {
+                    it.copy(
+                        teachingEvalTasks = result.teacherTasks,
+                        totalEvalTask = result.totalTask ?: it.totalEvalTask
+                    )
+                }
                 _evalProgress.value = "评教任务已更新"
             } catch (e: Exception) {
                 val msg = teachEvalError(e)
@@ -742,7 +747,45 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun runTeachBatch(template: String, onDone: () -> Unit) {
+    fun submitTotalEval(firstChoice: Int, secondChoice: Int, suggestion: String, scores: List<Int>, onDone: () -> Unit) {
+        if (_evalRunning.value) return
+        val task = user.value.totalEvalTask ?: return
+        viewModelScope.launch {
+            _evalRunning.value = true
+            _evalProgress.value = "正在提交教学质量总评…"
+            try {
+                val result = withTeachEval { it.submitTotalEval(task, firstChoice, secondChoice, suggestion, scores) }
+                repo.updateUser { u ->
+                    u.copy(
+                        totalEvalTask = u.totalEvalTask?.copy(status = result),
+                        evalLogs = (u.evalLogs + EvalLog(
+                            "log-${UUID.randomUUID()}", "教学质量总评",
+                            task.courseName.ifBlank { "教学质量总评表" }, result
+                        )).takeLast(20)
+                    )
+                }
+                _evalProgress.value = "教学质量总评已提交"
+                _message.value = "教学质量总评已提交"
+            } catch (e: Exception) {
+                val msg = teachEvalError(e)
+                _evalProgress.value = "总评提交失败：$msg"
+                _message.value = "总评提交失败：$msg"
+                repo.updateUser { u ->
+                    u.copy(
+                        evalLogs = (u.evalLogs + EvalLog(
+                            "log-${UUID.randomUUID()}", "教学质量总评",
+                            task.courseName.ifBlank { "教学质量总评表" }, "提交失败：$msg"
+                        )).takeLast(20)
+                    )
+                }
+            } finally {
+                _evalRunning.value = false
+                onDone()
+            }
+        }
+    }
+
+    fun runTeachBatch(template: String, reason: String = "", onDone: () -> Unit) {
         val ids = _teachQueue.value
         if (ids.isEmpty() || _evalRunning.value) return
         viewModelScope.launch {
@@ -750,7 +793,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val scores = repo.user.value.teachTemplateScores
             val comment = repo.user.value.teachTemplateComment
             if (scores.isEmpty()) {
-                _evalProgress.value = "请先设置自定义评分模板"
+                _evalProgress.value = "请先设置评教模板"
+                _evalRunning.value = false
+                _teachQueue.value = emptyList()
+                onDone()
+                return@launch
+            }
+            if (comment.isBlank()) {
+                _evalProgress.value = "请先填写对课程或老师的建议"
+                _message.value = "请先填写对课程或老师的建议"
                 _evalRunning.value = false
                 _teachQueue.value = emptyList()
                 onDone()
@@ -770,7 +821,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     return@forEachIndexed
                 }
                 try {
-                    withTeachEval { client -> client.submitTask(task, scores, comment) }
+                    withTeachEval { client -> client.submitTask(task, scores, comment, reason) }
                     repo.updateUser { u ->
                         u.copy(
                             teachingEvalTasks = u.teachingEvalTasks.map {

@@ -421,9 +421,14 @@ private fun TeachingEvalTab(vm: MainViewModel) {
     var selected by remember { mutableStateOf(setOf<String>()) }
     var confirm by remember { mutableStateOf(false) }
     var showTemplateDialog by remember { mutableStateOf(false) }
-    val savedScores = user.teachTemplateScores
+    var showTotalDialog by remember { mutableStateOf(false) }
+    var showHighReasonDialog by remember { mutableStateOf(false) }
+    var highReason by remember { mutableStateOf("") }
+    val totalTask = user.totalEvalTask
+    val savedScores = user.teachTemplateScores.takeIf { it.size == TEACH_EVAL_SCORE_ITEMS.size } ?: emptyList()
     val savedComment = user.teachTemplateComment
-    val template = if (savedScores.isNotEmpty()) "自定义(${savedScores.joinToString("/")})" else "未设置"
+    val templateReady = savedScores.isNotEmpty() && savedComment.isNotBlank()
+    val template = if (savedScores.isNotEmpty()) "固定模板(${savedScores.joinToString("/")})合计${savedScores.sum()}分" else "未设置"
     val pending = user.teachingEvalTasks.filter { it.status == "未评价" }
     val done = user.teachingEvalTasks.filter { it.status != "未评价" }
 
@@ -450,7 +455,7 @@ private fun TeachingEvalTab(vm: MainViewModel) {
                 Text("评分模板", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { showTemplateDialog = true }, enabled = !running) { Text("自定义模板") }
+                    OutlinedButton(onClick = { showTemplateDialog = true }, enabled = !running) { Text("设置模板") }
                     Text(
                         if (savedScores.isEmpty()) "未设置" else template,
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -464,7 +469,7 @@ private fun TeachingEvalTab(vm: MainViewModel) {
                         Text(if (selected.size == pending.size && pending.isNotEmpty()) "取消全选" else "全选待评")
                     }
                     Button(
-                        enabled = selected.isNotEmpty() && !running && savedScores.isNotEmpty(),
+                        enabled = selected.isNotEmpty() && !running && templateReady,
                         onClick = { confirm = true }
                     ) {
                         Text("评价（${selected.size}）")
@@ -473,6 +478,39 @@ private fun TeachingEvalTab(vm: MainViewModel) {
                 if (progress.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
                     Text(progress, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+        if (totalTask != null) {
+            item {
+                SectionCard(title = "教学质量总评") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                totalTask.courseName.ifBlank { "教学质量总评表" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            if (totalTask.startTime.isNotBlank() || totalTask.endTime.isNotBlank()) {
+                                Text(
+                                    listOf(totalTask.startTime, totalTask.endTime).filter { it.isNotBlank() }.joinToString(" - "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Tag(
+                            if (totalTask.status == "未评价") "未评价" else totalTask.status,
+                            if (totalTask.status == "未评价") MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                    if (totalTask.status == "未评价") {
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = { showTotalDialog = true },
+                            enabled = !running && !syncing
+                        ) { Text("填写总评") }
+                    }
                 }
             }
         }
@@ -548,17 +586,57 @@ private fun TeachingEvalTab(vm: MainViewModel) {
             confirmButton = {
                 Button(onClick = {
                     confirm = false
-                    vm.setTeachQueue(selected.toList())
-                    vm.runTeachBatch(template) { selected = emptySet() }
+                    if (savedScores.sum() >= 95) {
+                        highReason = ""
+                        showHighReasonDialog = true
+                    } else {
+                        vm.setTeachQueue(selected.toList())
+                        vm.runTeachBatch(template, "") { selected = emptySet() }
+                    }
                 }) { Text("确认提交") }
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("再检查一下") } }
         )
     }
 
+    if (showHighReasonDialog) {
+        AlertDialog(
+            onDismissRequest = { showHighReasonDialog = false },
+            title = { Text("填写评教原因") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "当前评分模板合计 ${savedScores.sum()} 分，达到 95 分及以上，需要填写评教原因。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = highReason,
+                        onValueChange = { highReason = it.take(300) },
+                        label = { Text("评教原因（必填）") },
+                        isError = highReason.isBlank(),
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = highReason.isNotBlank() && !running,
+                    onClick = {
+                        val reason = highReason.trim()
+                        showHighReasonDialog = false
+                        vm.setTeachQueue(selected.toList())
+                        vm.runTeachBatch(template, reason) { selected = emptySet() }
+                    }
+                ) { Text("确认提交") }
+            },
+            dismissButton = { TextButton(onClick = { showHighReasonDialog = false }) { Text("取消") } }
+        )
+    }
+
     if (showTemplateDialog) {
-        CustomScoreTemplateDialog(
-            title = "自定义评教成绩",
+        TeachEvalTemplateDialog(
             initialScores = savedScores,
             initialComment = savedComment,
             onDismiss = { showTemplateDialog = false },
@@ -568,76 +646,251 @@ private fun TeachingEvalTab(vm: MainViewModel) {
             }
         )
     }
+
+    if (showTotalDialog && totalTask != null && totalTask.status == "未评价") {
+        TotalEvalDialog(
+            courseName = totalTask.courseName.ifBlank { "教学质量总评表" },
+            enabled = !running,
+            onDismiss = { showTotalDialog = false },
+            onSubmit = { first, second, suggestion, scores ->
+                vm.submitTotalEval(first, second, suggestion, scores) {
+                    showTotalDialog = false
+                }
+            }
+        )
+    }
 }
 
+/** 教学质量总评：固定为 2 个满意度单选、1 个建议文本（0/3000）、4 个 0~10 认同度打分。 */
+@Composable
+private fun TotalEvalDialog(
+    courseName: String,
+    enabled: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: (Int, Int, String, List<Int>) -> Unit
+) {
+    val satisfaction = listOf("非常满意", "满意", "一般", "不满意", "非常不满意")
+    var firstChoice by remember { mutableStateOf(0) }
+    var secondChoice by remember { mutableStateOf(0) }
+    var suggestion by remember { mutableStateOf("") }
+    val scoreInputs = remember { androidx.compose.runtime.mutableStateListOf("", "", "", "") }
+    val scoreQuestions = listOf(
+        "通过本学期的学习，我可以理解并掌握本学期所学课程的主要内容，学有所获。（1为非常不认同，10为非常认同）",
+        "通过本学期的学习，我取得了学习成果，有自身能力和素质提高的成就感和满足感。（1为非常不认同，10为非常认同）",
+        "通过本学期的学习，我对所学专业的兴趣不断增加，认同感较高。（1为非常不认同，10为非常认同）",
+        "通过本学期的学习，培养了我良好的探究精神，提高了创新能力。（1为非常不认同，10为非常认同）"
+    )
+    val parsedScores = scoreInputs.map { it.trim().toIntOrNull() }
+    val scoresValid = parsedScores.size == 4 && parsedScores.all { it != null && it in 0..10 }
+    val canSubmit = firstChoice in 1..5 && secondChoice in 1..5 && scoresValid
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("教学质量总评") },
+        text = {
+            Column(
+                Modifier.height(480.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(courseName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("1. 您对学院教学管理工作的满意度", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    satisfaction.forEachIndexed { idx, label ->
+                        FilterChip(
+                            selected = firstChoice == idx + 1,
+                            onClick = { firstChoice = idx + 1 },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                Text("2. 您对学校教学管理工作的满意度", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    satisfaction.forEachIndexed { idx, label ->
+                        FilterChip(
+                            selected = secondChoice == idx + 1,
+                            onClick = { secondChoice = idx + 1 },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = suggestion,
+                    onValueChange = { suggestion = it.take(3000) },
+                    label = { Text("3. 您对学院和学校教学工作有何意见和建议？") },
+                    supportingText = { Text("输入字数 ${suggestion.length}/3000") },
+                    minLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                scoreQuestions.forEachIndexed { i, question ->
+                    Column {
+                        Text("${i + 4}. $question", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.height(2.dp))
+                        OutlinedTextField(
+                            value = scoreInputs[i],
+                            onValueChange = { text ->
+                                val digits = text.filter { c -> c.isDigit() }.take(2)
+                                val n = digits.toIntOrNull()
+                                scoreInputs[i] = if (n != null && n > 10) "10" else digits
+                            },
+                            label = { Text("得分（0-10）") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                Text(
+                    "请完成全部评分项；第 3 项选填，最多 3000 字。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = canSubmit && enabled,
+                onClick = {
+                    val scores = scoreInputs.map { it.trim().toInt() }
+                    onSubmit(firstChoice, secondChoice, suggestion, scores)
+                }
+            ) { Text("提交总评") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
+}
+
+private data class TeachEvalScoreItem(val label: String, val maxScore: Int)
+
+/** 与评教问卷固定的 7 个评分项一致：满分依次为 20、15、15、20、10、10、10。 */
+private val TEACH_EVAL_SCORE_ITEMS = listOf(
+    TeachEvalScoreItem(
+        "我认为本门课程的教学目标明确，安排清晰合理，教学内容紧跟学科前沿和社会发展，能够激发我的学习兴趣，课程学习资源（教材、课件、推荐阅读材料、网络辅助资源等）对我学习很有帮助。",
+        20
+    ),
+    TeachEvalScoreItem(
+        "我认为教师言行举止得当，公平公正，关爱学生，能将知识传授与价值观引领相结合，在教学过程中向我传播了优秀文化和正能量。",
+        15
+    ),
+    TeachEvalScoreItem(
+        "我认为教师讲授条理清晰，例证恰当，重难点突出，能够将理论与实际相结合，让我听得懂、听得明白。",
+        15
+    ),
+    TeachEvalScoreItem(
+        "我认为教师通过案例、情景模拟、问题研讨等方法启发了我的学习思路，激发了我的学习热情，我被鼓励积极参与到课堂活动中，与老师同学互动交流，并能及时得到教师的辅导答疑。",
+        20
+    ),
+    TeachEvalScoreItem(
+        "通过本课程的学习，加强了我对所修专业或学科的认知，或帮助我提升了综合素质。",
+        10
+    ),
+    TeachEvalScoreItem(
+        "通过本课程的学习，我掌握了该门课程的基础理论知识。",
+        10
+    ),
+    TeachEvalScoreItem(
+        "通过本课程的学习，我提升了自主学习能力和综合应用知识分析问题、解决问题的能力。",
+        10
+    )
+)
+
+private const val TEACH_EVAL_SUGGESTION_MAX = 3000
+
+private val TEACH_EVAL_SUGGESTION_TAGS = listOf(
+    "教书育人", "理论联系实际", "有挑战性", "融入前沿知识", "教学方法多样", "师生互动良好", "受益匪浅",
+    "缺乏案例", "难度太大", "内容陈旧过时", "教学方法单一", "互动少", "没学会", "知识掌握不牢固"
+)
+
 /**
- * 自定义评教模板：不提供“全项最高/合格”快捷选项，必须逐项输入每个评价成绩。
- * 模板成绩按问卷评分题顺序套用；模板总分达到 95 分及以上时必须填写评教原因，不提供默认原因。
+ * 评教模板：按图片固定为 7 个评分项 + 第 8 项文字建议（0/3000），不允许增删项目。
+ * 逐项输入成绩，总分达到 95 分及以上时第 8 项（评教原因）必须填写，不提供默认原因。
  */
 @Composable
-private fun CustomScoreTemplateDialog(
-    title: String,
+private fun TeachEvalTemplateDialog(
     initialScores: List<Int>,
     initialComment: String?,
     onDismiss: () -> Unit,
     onSave: (List<Int>, String) -> Unit
 ) {
-    val count = if (initialScores.isNotEmpty()) initialScores.size else 5
+    val items = TEACH_EVAL_SCORE_ITEMS
     val scores = remember {
         androidx.compose.runtime.mutableStateListOf<String>().apply {
-            for (i in 0 until count) add(initialScores.getOrNull(i)?.toString() ?: "")
+            items.forEachIndexed { i, _ ->
+                val v = initialScores.getOrNull(i)?.let { n -> n.coerceIn(0, items[i].maxScore) }
+                add(v?.toString() ?: "")
+            }
         }
     }
-    var comment by remember { mutableStateOf(initialComment.orEmpty()) }
+    var comment by remember { mutableStateOf(initialComment.orEmpty().take(TEACH_EVAL_SUGGESTION_MAX)) }
     val parsed = scores.map { it.trim().toIntOrNull() }
-    val allFilled = scores.isNotEmpty() && parsed.all { it != null }
+    val allValid = scores.size == items.size && parsed.withIndex().all { (i, n) ->
+        n != null && n in 0..items[i].maxScore
+    }
     val scoreTotal = parsed.filterNotNull().sum()
-    val needReason = allFilled && scoreTotal >= 95
-    val reasonMissing = needReason && comment.isBlank()
-    val canSave = allFilled && !reasonMissing
+    val commentMissing = comment.isBlank()
+    val canSave = allValid && !commentMissing
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        title = { Text("评教模板（固定 8 项）") },
         text = {
             Column(
                 Modifier.height(460.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    "请按评分题顺序逐项输入成绩，具体满分以问卷各题上限为准：",
+                    "评分项和分值固定，请逐项输入得分（总分 100 分）：",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                scores.forEachIndexed { i, v ->
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items.forEachIndexed { i, item ->
+                    Column {
+                        Text("${i + 1}. ${item.label}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.height(2.dp))
                         OutlinedTextField(
-                            value = v,
-                            onValueChange = { text -> scores[i] = text.filter { c -> c.isDigit() }.take(3) },
-                            label = { Text("评价项 ${i + 1} 成绩") },
+                            value = scores[i],
+                            onValueChange = { text ->
+                                val digits = text.filter { c -> c.isDigit() }.take(2)
+                                val n = digits.toIntOrNull()
+                                scores[i] = if (n != null && n > item.maxScore) item.maxScore.toString() else digits
+                            },
+                            label = { Text("得分（0-${item.maxScore}）") },
                             singleLine = true,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.fillMaxWidth()
                         )
-                        if (scores.size > 1) {
-                            TextButton(onClick = { scores.removeAt(i) }) { Text("删除") }
-                        }
                     }
                 }
-                OutlinedButton(onClick = { scores.add("") }, modifier = Modifier.fillMaxWidth()) { Text("＋ 新增评价项") }
+                Text("当前合计：$scoreTotal / 100 分", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                Text("8. 我对本门课程或老师的建议（必填，可点击标签添加）", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TEACH_EVAL_SUGGESTION_TAGS.forEach { tag ->
+                        val token = "$tag；"
+                        FilterChip(
+                            selected = comment.contains(token),
+                            onClick = {
+                                if (comment.contains(token)) {
+                                    comment = comment.replace(token, "")
+                                } else if (comment.length + token.length <= TEACH_EVAL_SUGGESTION_MAX) {
+                                    val sep = if (comment.isNotBlank() && !comment.endsWith("；") && !comment.endsWith("\n")) "；" else ""
+                                    comment = (comment + sep + token).take(TEACH_EVAL_SUGGESTION_MAX)
+                                }
+                            },
+                            label = { Text(tag) }
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = comment,
-                    onValueChange = { comment = it },
-                    label = { Text("评教原因（总分≥95 必填）") },
-                    isError = reasonMissing,
+                    onValueChange = { text -> comment = text.take(TEACH_EVAL_SUGGESTION_MAX) },
+                    label = { Text("8. 我对本门课程或老师的建议") },
+                    supportingText = { Text("输入字数 ${comment.length}/$TEACH_EVAL_SUGGESTION_MAX（必填）") },
+                    isError = commentMissing,
+                    minLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    if (reasonMissing) {
-                        "当前模板合计 $scoreTotal 分，达到 95 分及以上，必须填写评教原因。"
-                    } else {
-                        "总分达到 95 分及以上时必须填写原因，不提供默认原因。"
-                    },
+                    if (commentMissing) "第 8 项建议为必填项。" else "总分≥95 时，提交前会弹窗要求单独填写评教原因。",
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (reasonMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (commentMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         },
@@ -645,8 +898,8 @@ private fun CustomScoreTemplateDialog(
             Button(
                 enabled = canSave,
                 onClick = {
-                    val list = scores.mapNotNull { it.trim().toIntOrNull() }
-                    if (list.isNotEmpty()) onSave(list, comment)
+                    val list = scores.map { it.trim().toInt() }
+                    onSave(list, comment.trim())
                 }
             ) { Text("保存模板") }
         },
