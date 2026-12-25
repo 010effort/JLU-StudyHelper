@@ -148,8 +148,7 @@ class TeachEvalWebFetcher(context: Context) {
         wv.settings.domStorageEnabled = true
         wv.settings.cacheMode = WebSettings.LOAD_DEFAULT
         wv.settings.javaScriptCanOpenWindowsAutomatically = true
-        wv.settings.userAgentString =
-            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+        wv.settings.userAgentString = USER_AGENT
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(wv, true)
@@ -220,17 +219,21 @@ class TeachEvalWebFetcher(context: Context) {
                         val token = user?.s("Token").orEmpty()
                         if (token.isNotBlank()) {
                             val code = user?.s("Code").orEmpty()
+                                .ifBlank { user?.s("UserCode").orEmpty() }
+                                .ifBlank { user?.s("code").orEmpty() }
                             val realCode = user?.s("realCode").orEmpty()
                             val university = user?.s("UniversityCode").orEmpty().ifBlank { "10183" }
                             val semester = user?.s("CurrentSemester").orEmpty().ifBlank { guessSemester() }
                             val isOpen = user?.optInt("isOpen", 0) == 1
+                            val visitorId = probe.s("clientId").ifBlank { UUID.randomUUID().toString().replace("-", "") }
                             return@withContext TeachEvalSession(
                                 token = token,
                                 userCode = code.ifBlank { realCode },
                                 realCode = realCode,
                                 universityCode = university,
                                 semester = semester,
-                                isOpen = isOpen
+                                isOpen = isOpen,
+                                clientId = visitorId
                             )
                         }
                     }
@@ -285,19 +288,27 @@ class TeachEvalWebFetcher(context: Context) {
         const val ENTRY_URL = "https://ievaluate.jlu.edu.cn/wx/?universitycode=10183"
         const val JW_EVAL_ENTRY_URL = "https://iedu.jlu.edu.cn/jwapp/sys/emaphome/appShow.do?id=cd6212685e454a899d6c0b8dec288897"
         const val SPA_URL = "https://ievaluate.jlu.edu.cn/wx/ver4.7.1/index.html?v=4.7.1"
+        const val USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
 
         private val PROBE_JS = """
             (function(){
               try {
                 var u = sessionStorage.getItem('current-user') || '';
+                var vid = '';
+                try {
+                  var vo = JSON.parse(localStorage.getItem('visitorObj') || '{}');
+                  vid = vo && vo.ClientId ? String(vo.ClientId) : '';
+                } catch (e) {}
                 return JSON.stringify({
                   user: u,
+                  clientId: vid,
                   href: location.href || '',
                   title: document.title || '',
                   text: (document.body ? document.body.innerText : '').slice(0, 400)
                 });
               } catch (e) {
-                return JSON.stringify({user:'',href:location.href||'',title:'',text:String(e)});
+                return JSON.stringify({user:'',clientId:'',href:location.href||'',title:'',text:String(e)});
               }
             })()
         """.trimIndent()
@@ -374,7 +385,7 @@ class TeachEvalClient(
                 .header("Accept", "application/json")
                 .header("Origin", EVAL_BASE)
                 .header("Referer", TeachEvalWebFetcher.SPA_URL)
-                .header("User-Agent", MOBILE_UA)
+                .header("User-Agent", TeachEvalWebFetcher.USER_AGENT)
                 .post(encrypted.toRequestBody(jsonType))
                 .build()
             val raw = http.newCall(request).execute().use { resp ->
@@ -392,11 +403,17 @@ class TeachEvalClient(
             }
             val successFlag = if (json.has("Success")) json.optBoolean("Success", true) else true
             if (!successFlag || (code.isNotBlank() && code != "200" && code != "0")) {
-                val msg = json.s("Message").ifBlank { "评教平台请求失败（$code）" }
+                val rawMsg = json.s("Message")
+                val msg = rawMsg.ifBlank { "评教平台请求失败（$code）" }
                 if (msg.contains("token", true) || msg.contains("会话", true) || msg.contains("登录", true)) {
                     throw TeachEvalSessionExpired(msg)
                 }
-                throw TeachEvalException(msg)
+                val detail = if (rawMsg.equals("Application Exception", true)) {
+                    "评教接口异常（$apiName）：$rawMsg"
+                } else {
+                    msg
+                }
+                throw TeachEvalException(detail)
             }
             json
         }
@@ -420,12 +437,14 @@ class TeachEvalClient(
         val all = ArrayList<JSONObject>()
         var page = 1
         while (page <= 5) {
-            val params = JSONObject()
+            val pageParams = JSONObject()
                 .put("Status", status)
                 .put("Source", "wx")
                 .put("IsIncludeHistorySemester", 1)
-                .put("PageContext", JSONObject().put("PageIndex", page).put("PageSize", 200))
-            val json = call("Mycos.JP.MyTask.MyTask.GetMyTaskItemByAnswerStatus", params, null, semester)
+                .put("PageContext", JSONObject().put("PageIndex", page).put("PageSize", 50))
+            val sem = (semester ?: session.semester).trim()
+            if (sem.isNotBlank() && sem != "null") pageParams.put("Semester", sem)
+            val json = call("Mycos.JP.MyTask.MyTask.GetMyTaskItemByAnswerStatus", pageParams, null, semester)
             val value = json.opt("Value")
             val list = itemsFrom(value)
             all.addAll(list)
@@ -864,8 +883,6 @@ class TeachEvalClient(
 
     companion object {
         private const val EVAL_BASE = "https://ievaluate.jlu.edu.cn"
-        private const val MOBILE_UA =
-            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
 
         private fun defaultHttp(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)

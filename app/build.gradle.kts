@@ -20,8 +20,8 @@ android {
         applicationId = "cn.jlu.studyhelper"
         minSdk = 26
         targetSdk = 36
-        versionCode = 88
-        versionName = "1.6.27"
+        versionCode = 89
+        versionName = "1.6.28"
     }
 
     signingConfigs {

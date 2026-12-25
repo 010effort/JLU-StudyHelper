@@ -693,7 +693,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
-        val session = fetcher.fetchSession()
+        var session = fetcher.fetchSession()
+        if (session.userCode.isBlank() && session.realCode.isBlank()) {
+            val u = repo.user.value
+            val fallback = u.studentId.ifBlank { u.account?.studentNo.orEmpty() }
+                .ifBlank { u.account?.loginName.orEmpty() }
+            if (fallback.isNotBlank()) session = session.copy(userCode = fallback)
+        }
         return TeachEvalClient(session).also { teachEvalClient = it }
     }
 
