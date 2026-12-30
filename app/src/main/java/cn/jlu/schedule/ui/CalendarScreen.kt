@@ -97,6 +97,8 @@ fun CalendarScreen(vm: MainViewModel) {
     var eventEditorOpen by remember { mutableStateOf(false) }
     var editingEvent by remember { mutableStateOf<ScheduleEvent?>(null) }
     var selectedEvent by remember { mutableStateOf<ScheduleEvent?>(null) }
+    var showSemesterDialog by remember { mutableStateOf(false) }
+    val switchingSemester by vm.semesterSwitching.collectAsStateWithLifecycle()
 
     val courses = user.courses.filter { it.semesterId == sem.id }
     val weekOccurrences = remember(courses, sem, week) { ScheduleLogic.occurrences(courses, sem, week) }
@@ -121,10 +123,29 @@ fun CalendarScreen(vm: MainViewModel) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("日历", style = MaterialTheme.typography.headlineSmall)
-                Text(sem.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    "${sem.name} · 切换学期",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.clickable { showSemesterDialog = true }
+                )
             }
             IconButton(onClick = { editingCourse = null; editorOpen = true }) { Icon(Icons.Default.Add, contentDescription = "添加课程") }
             IconButton(onClick = { editingEvent = null; eventEditorOpen = true }) { Icon(Icons.Default.DateRange, contentDescription = "添加日程") }
+        }
+
+        if (showSemesterDialog) {
+            TermPickerDialog(
+                title = "切换学年学期",
+                currentTerm = sem.id,
+                busy = switchingSemester,
+                confirmText = "切换并同步",
+                onDismiss = { showSemesterDialog = false },
+                onConfirm = { term ->
+                    showSemesterDialog = false
+                    vm.switchSemester(term)
+                }
+            )
         }
 
         // 今日课程

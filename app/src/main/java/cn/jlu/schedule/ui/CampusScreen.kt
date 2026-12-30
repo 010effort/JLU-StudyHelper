@@ -178,6 +178,17 @@ private fun TextbookTab(vm: MainViewModel) {
     val syncing by vm.syncing.collectAsStateWithLifecycle()
     val clipboard = LocalClipboardManager.current
     var keyword by remember { mutableStateOf("") }
+    val initialTerm = remember {
+        val raw = user.textbookTerm.ifBlank { user.currentSemesterId }
+        if (Regex("^\\d{4}-\\d{4}-[12]$").matches(raw)) raw else {
+            val now = java.time.LocalDate.now()
+            val startYear = if (now.monthValue >= 8) now.year else now.year - 1
+            val part = if (now.monthValue in 2..7) 2 else 1
+            "$startYear-${startYear + 1}-$part"
+        }
+    }
+    var selectedTerm by remember { mutableStateOf(initialTerm) }
+    var showTermDialog by remember { mutableStateOf(false) }
     val list = user.textbooks.filter {
         keyword.isBlank() || it.bookName.contains(keyword, true) || it.courseName.contains(keyword, true) || it.isbn.contains(keyword)
     }
@@ -186,10 +197,27 @@ private fun TextbookTab(vm: MainViewModel) {
         item { Spacer(Modifier.height(10.dp)) }
         item {
             SectionCard(title = "教材查询") {
-                Text("共 ${user.textbooks.size} 本", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    Modifier.fillMaxWidth().clickable { showTermDialog = true },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "学年学期：${cn.jlu.schedule.data.JwNativeClient.formatTermName(selectedTerm)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text("切换", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "共 ${user.textbooks.size} 本" + if (user.textbookTerm.isNotBlank()) "（${cn.jlu.schedule.data.JwNativeClient.formatTermName(user.textbookTerm)}）" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { vm.syncTextbooks() }, enabled = !syncing, modifier = Modifier.weight(1f)) {
+                    Button(onClick = { vm.syncTextbooks(selectedTerm) }, enabled = !syncing, modifier = Modifier.weight(1f)) {
                         Text(if (syncing) "同步中…" else "同步教材")
                     }
                     OutlinedButton(
@@ -240,6 +268,20 @@ private fun TextbookTab(vm: MainViewModel) {
         }
         if (list.isEmpty()) item { EmptyState("没有匹配的教材") }
         item { Spacer(Modifier.height(16.dp)) }
+    }
+    if (showTermDialog) {
+        TermPickerDialog(
+            title = "选择教材学年学期",
+            currentTerm = selectedTerm,
+            busy = syncing,
+            confirmText = "切换并同步",
+            onDismiss = { showTermDialog = false },
+            onConfirm = { term ->
+                showTermDialog = false
+                selectedTerm = term
+                vm.syncTextbooks(term)
+            }
+        )
     }
 }
 

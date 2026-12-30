@@ -252,12 +252,14 @@ data class UserData(
     val account: Account? = null,
     val semesters: List<Semester> = emptyList(),
     val currentSemesterId: String = "",
+    val semesterManual: Boolean = false,
     val courses: List<CourseSection> = emptyList(),
     val hiddenCourseIds: List<String> = emptyList(), // 用户删除/改写过的教务同步课程 id，同步时不再加回
     val exams: List<Exam> = emptyList(),
     val events: List<ScheduleEvent> = emptyList(), // 用户自定义日程
     val grades: List<GradeRecord> = emptyList(),
     val textbooks: List<Textbook> = emptyList(),
+    val textbookTerm: String = "",
     val textbookEvalTasks: List<TextbookEvalTask> = emptyList(),
     val teachingEvalTasks: List<TeachingEvalTask> = emptyList(),
     val totalEvalTask: TeachingEvalTask? = null,

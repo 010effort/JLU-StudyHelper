@@ -94,6 +94,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _syncMessage = MutableStateFlow("")
     val syncMessage: StateFlow<String> = _syncMessage.asStateFlow()
 
+    private val _semesterSwitching = MutableStateFlow(false)
+    val semesterSwitching: StateFlow<Boolean> = _semesterSwitching.asStateFlow()
+
     private val _noticeLoading = MutableStateFlow(false)
     val noticeLoading: StateFlow<Boolean> = _noticeLoading.asStateFlow()
 
@@ -319,7 +322,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun syncExams() = runSync("考试") { syncExamsInternal() }
     fun syncGrades() = runSync("成绩") { syncGradesInternal() }
     fun syncAcademic() = runSync("学业完成") { syncAcademicInternal() }
-    fun syncTextbooks() = runSync("教材") { syncTextbooksInternal() }
+    fun syncTextbooks(term: String? = null) = runSync("教材") { syncTextbooksInternal(term) }
 
     private fun runSync(name: String, block: suspend () -> String) {
         if (_syncing.value) return
@@ -420,14 +423,70 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val otherSems = u.courses.filter { it.semesterId != term }
             val custom = u.courses.filter { it.custom && it.semesterId == term }
             val hidden = u.hiddenCourseIds.toSet()
+            val keepManual = u.semesterManual && u.currentSemesterId.isNotBlank() && u.currentSemesterId != term
             u.copy(
                 semesters = semestersWithTerm(term),
-                currentSemesterId = term,
+                currentSemesterId = if (keepManual) u.currentSemesterId else term,
                 courses = otherSems + custom + parsed.filterNot { it.id in hidden },
                 lastSyncAt = System.currentTimeMillis()
             )
         }
         return "课表 ${parsed.size} 门"
+    }
+
+    /** 切换课表显示的学年学期，并尝试从教务同步该学期课表；失败时若本地有缓存仍可切换查看。 */
+    fun switchSemester(term: String) {
+        val target = term.trim()
+        if (!Regex("^\\d{4}-\\d{4}-[12]$").matches(target)) {
+            _message.value = "学年学期格式应为 2026-2027-1"
+            return
+        }
+        if (_semesterSwitching.value) return
+        viewModelScope.launch {
+            _semesterSwitching.value = true
+            try {
+                val res = withContext(Dispatchers.IO) { jw.fetchSchedule(target) }
+                val parsed = res.courses.map { it.copy(semesterId = res.term) }
+                repo.updateUser { u ->
+                    val otherSems = u.courses.filter { it.semesterId != res.term }
+                    val custom = u.courses.filter { it.custom && it.semesterId == res.term }
+                    val hidden = u.hiddenCourseIds.toSet()
+                    u.copy(
+                        semesters = semestersWithTerm(res.term),
+                        currentSemesterId = res.term,
+                        semesterManual = true,
+                        courses = otherSems + custom + parsed.filterNot { it.id in hidden },
+                        lastSyncAt = System.currentTimeMillis()
+                    )
+                }
+                _message.value = if (parsed.isEmpty()) {
+                    "已切换到 ${JwNativeClient.formatTermName(res.term)}，暂未获取到课程"
+                } else {
+                    "已切换到 ${JwNativeClient.formatTermName(res.term)}，同步 ${parsed.size} 门课程"
+                }
+            } catch (e: Exception) {
+                val hasCache = user.value.semesters.any { it.id == target } ||
+                    user.value.courses.any { it.semesterId == target }
+                if (hasCache) {
+                    repo.updateUser { u ->
+                        u.copy(
+                            semesters = semestersWithTerm(target),
+                            currentSemesterId = target,
+                            semesterManual = true
+                        )
+                    }
+                    if (e is SessionExpiredException) _sessionExpired.value = true
+                    _message.value = "已切换到 ${JwNativeClient.formatTermName(target)}（使用本地缓存，未更新课表）"
+                } else if (e is SessionExpiredException) {
+                    _sessionExpired.value = true
+                    _message.value = "切换学期失败：登录已过期，请重新登录后重试"
+                } else {
+                    _message.value = "切换学期失败：${e.message ?: "无法获取该学期课表"}"
+                }
+            } finally {
+                _semesterSwitching.value = false
+            }
+        }
     }
 
     private suspend fun syncExamsInternal(): String {
@@ -475,12 +534,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return "学业完成 ${res.overview.percent.toInt()}% · 待修 $pending 门"
     }
 
-    private suspend fun syncTextbooksInternal(): String {
-        val tb = jw.fetchTextbooks()
-        val evalTasks = runCatching { jw.fetchTextbookEvalTasks(tb.term) }.getOrNull()
+    private suspend fun syncTextbooksInternal(term: String? = null): String {
+        val tb = jw.fetchTextbooks(term)
+        // 查看非当前学期教材时，只更新教材清单，不覆盖当前学期的教材评价任务
+        val isOtherTerm = !term.isNullOrBlank() && term != user.value.currentSemesterId
+        val evalTasks = if (isOtherTerm) null else runCatching { jw.fetchTextbookEvalTasks(tb.term) }.getOrNull()
         repo.updateUser { u ->
             u.copy(
                 textbooks = tb.textbooks,
+                textbookTerm = tb.term,
                 textbookEvalTasks = evalTasks ?: u.textbookEvalTasks,
                 lastSyncAt = System.currentTimeMillis()
             )
@@ -733,7 +795,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 repo.updateUser {
                     it.copy(
                         teachingEvalTasks = result.teacherTasks,
-                        totalEvalTask = result.totalTask ?: it.totalEvalTask
+                        totalEvalTask = result.totalTask ?: it.totalEvalTask?.let { old ->
+                            if (old.status == "未评价") old.copy(status = "已评价") else old
+                        }
                     )
                 }
                 _evalProgress.value = "评教任务已更新"

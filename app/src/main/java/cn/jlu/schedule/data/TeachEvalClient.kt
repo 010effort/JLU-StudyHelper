@@ -762,9 +762,9 @@ class TeachEvalClient(
                     questionnaireNameRaw.contains("总评")
                 if (isTotal) {
                     val tqid = task.s("QuestionnaireId").ifBlank { task.s("Id") }
-                    if (tqid.isNotBlank() && (status == "UnFinished" || totalTask == null)) {
+                    if (tqid.isNotBlank() && (status == "Finished" || totalTask == null)) {
                         val tsem = task.s("Semester").ifBlank { session.semester }
-                        totalTask = TeachingEvalTask(
+                        var candidate = TeachingEvalTask(
                             id = "total|$tqid",
                             semester = tsem,
                             courseName = questionnaireNameRaw.ifBlank { "教学质量总评表" },
@@ -778,6 +778,17 @@ class TeachEvalClient(
                             startTime = task.s("StartTime"),
                             endTime = task.s("EndTime")
                         )
+                        // 总评提交后仍可能留在“未完成”任务列表里，需要以问卷头部的 AnswerStatus 为准
+                        if (status == "UnFinished") {
+                            val byHeader = runCatching { fetchTotalHeader(candidate).optInt("AnswerStatus", 0) > 0 }.getOrNull()
+                            val totalCount = task.optInt("TotalAnswerCount", 0)
+                            val answeredCount = task.optInt("AnsweredCount", 0)
+                            val byCount = totalCount > 0 && answeredCount >= totalCount
+                            if (byHeader == true || (byHeader == null && byCount)) {
+                                candidate = candidate.copy(status = "已评价")
+                            }
+                        }
+                        totalTask = candidate
                     }
                     continue
                 }

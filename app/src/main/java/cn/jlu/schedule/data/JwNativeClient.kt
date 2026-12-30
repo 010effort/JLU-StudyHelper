@@ -827,34 +827,38 @@ class JwNativeClient(private val cas: CasClient) {
 
     // ---------------- 教材 ----------------
 
-    /** 同步当前学期教材清单（jcgl 应用：cxdqjcxnxq → modules/jcfycx/xsjcfycx.do）。 */
-    suspend fun fetchTextbooks(): TextbookSyncResult {
-        var term = ""
+    /** 同步指定或当前学期教材清单（jcgl 应用：cxdqjcxnxq → modules/jcfycx/xsjcfycx.do）。 */
+    suspend fun fetchTextbooks(xnxqdm: String? = null): TextbookSyncResult {
+        val requestedTerm = xnxqdm?.trim().orEmpty()
+        var term = requestedTerm
         var termName = ""
-        runCatching {
-            val d = postFormSuspend(jcgl, "/jwapp/sys/jcgl/modules/jcfycx/cxdqjcxnxq.do", emptyList())
-            val block = (d["datas"] as? JsonObject)?.get("cxdqjcxnxq") as? JsonObject
-            val row = rows(d, "cxdqjcxnxq").firstOrNull()
-            term = block?.str("DM").orEmpty().ifBlank { row?.str("DM").orEmpty() }
-            termName = block?.str("MC").orEmpty().ifBlank { row?.str("MC").orEmpty() }
-        }
         if (term.isBlank()) {
-            term = runCatching {
-                val d = postFormSuspend(wdkb, "/jwapp/sys/wdkb/modules/jshkcb/dqxnxq.do", emptyList())
-                rows(d, "dqxnxq").firstOrNull()?.str("DM").orEmpty()
-            }.getOrNull().orEmpty()
+            runCatching {
+                val d = postFormSuspend(jcgl, "/jwapp/sys/jcgl/modules/jcfycx/cxdqjcxnxq.do", emptyList())
+                val block = (d["datas"] as? JsonObject)?.get("cxdqjcxnxq") as? JsonObject
+                val row = rows(d, "cxdqjcxnxq").firstOrNull()
+                term = block?.str("DM").orEmpty().ifBlank { row?.str("DM").orEmpty() }
+                termName = block?.str("MC").orEmpty().ifBlank { row?.str("MC").orEmpty() }
+            }
+            if (term.isBlank()) {
+                term = runCatching {
+                    val d = postFormSuspend(wdkb, "/jwapp/sys/wdkb/modules/jshkcb/dqxnxq.do", emptyList())
+                    rows(d, "dqxnxq").firstOrNull()?.str("DM").orEmpty()
+                }.getOrNull().orEmpty()
+            }
         }
-        if (term.isBlank()) throw Exception("无法确定当前教材学年学期")
+        if (term.isBlank()) throw Exception("无法确定教材学年学期")
         if (termName.isBlank()) termName = JluCodec.formatTermName(term)
         val qs = """[{"name":"XNXQDM","value":"$term","linkOpt":"and","builder":"equal"}]"""
         val raw = ArrayList<JsonObject>()
         val baseFields = listOf("pageSize" to "500", "pageNumber" to "1")
-        val attempts = listOf(
+        val termAttempts = listOf(
             listOf("querySetting" to qs) + baseFields,
             listOf("querySetting" to qs, "XNXQDM" to term) + baseFields,
-            listOf("XNXQDM" to term) + baseFields,
-            baseFields
+            listOf("XNXQDM" to term) + baseFields
         )
+        // 指定学年学期时不能回退到无条件查询，否则会拿到其它学期的教材
+        val attempts = if (requestedTerm.isNotBlank()) termAttempts else termAttempts + listOf(baseFields)
         for (fields in attempts) {
             val got = fetchTextbookRows(fields)
             if (got.isNotEmpty()) {
