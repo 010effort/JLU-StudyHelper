@@ -101,9 +101,16 @@ fun WebPagesScreen(vm: MainViewModel, cache: WebPageCache) {
         // 仅创建当前选中页面的 WebView，其余页面不发起请求
         when (tab) {
             0 -> LibrarySeatTab(vm, cache)
-            1 -> BrowserWebTab(vm, cache, "智慧学工", "https://zhxg.jlu.edu.cn/mstudent/home/appcenter", adaptDark = true)
+            1 -> BrowserWebTab(
+                vm, cache, "智慧学工", "https://zhxg.jlu.edu.cn/mstudent/home/appcenter",
+                adaptDark = true, autoReloginOnExpired = true
+            )
             2 -> SportsVenueTab(vm, cache)
-            else -> BrowserWebTab(vm, cache, "校园卡管理", "https://ykt.jlu.edu.cn/plat/login?synAccessSource=h5&loginFrom=h5&type=login", adaptDark = true)
+            else -> BrowserWebTab(
+                vm, cache, "校园卡管理",
+                "https://ykt.jlu.edu.cn/plat/login?synAccessSource=h5&loginFrom=h5&type=login",
+                adaptDark = true
+            )
         }
     }
 }
@@ -258,6 +265,64 @@ private fun SportsVenueTab(vm: MainViewModel, cache: WebPageCache) {
 }
 
 /**
+ * 智慧学工首次进入时页面不会自动发起重新登录跳转，会停留在“登录状态已失效”提示页。
+ * 页面加载完成后检测该提示并自动点击一次“重新登录”，若跳转到 CAS 登录页则交还用户处理。
+ */
+private fun injectAutoReloginScript(wv: WebView) {
+    val js = """
+        (function(){
+          var last = 0;
+          try { last = +(sessionStorage.getItem('jlu_auto_relogin_at') || 0); } catch(e){}
+          if (Date.now() - last < 12000) return;
+          var done = false;
+          function findReloginButton(){
+            var nodes = document.querySelectorAll('button,a,[role="button"],input[type="button"],input[type="submit"]');
+            for (var i = 0; i < nodes.length; i++) {
+              var el = nodes[i];
+              var t = (el.innerText || el.value || '').trim();
+              if (t && t.length <= 30 && (t.indexOf('重新登录') >= 0 || t.indexOf('重新登陆') >= 0)) {
+                var r = el.getBoundingClientRect();
+                if (r.width > 0 && r.height > 0) return el;
+              }
+            }
+            return null;
+          }
+          function findClickableText(){
+            var nodes = document.querySelectorAll('div,span,p');
+            var best = null;
+            for (var i = 0; i < nodes.length; i++) {
+              var el = nodes[i];
+              var t = (el.innerText || '').trim();
+              if ((t === '重新登录' || t === '重新登陆') && el.children.length === 0) {
+                var r = el.getBoundingClientRect();
+                if (r.width > 0 && r.height > 0) { best = el; break; }
+              }
+            }
+            return best;
+          }
+          function tryClick(){
+            if (done) return true;
+            var body = document.body ? (document.body.innerText || '') : '';
+            if (body.indexOf('登录状态已失效') < 0 && body.indexOf('请点击下方按钮重新登') < 0) return false;
+            var btn = findReloginButton() || findClickableText();
+            if (!btn) return false;
+            done = true;
+            try { sessionStorage.setItem('jlu_auto_relogin_at', String(Date.now())); } catch(e){}
+            try { btn.click(); } catch(e){}
+            return true;
+          }
+          if (tryClick()) return;
+          var tries = 0;
+          var timer = setInterval(function(){
+            tries++;
+            if (tryClick() || tries >= 20) clearInterval(timer);
+          }, 500);
+        })();
+    """.trimIndent()
+    runCatching { wv.evaluateJavascript(js, null) }
+}
+
+/**
  * 为未原生适配深色模式的教务/学工/校园卡网页注入深色滤镜；若页面自身已是深色背景则跳过，
  * 浅色模式下移除注入样式并恢复原始显示。使用 CSS 滤镜而非 WebView 系统暗化，保证应用内
  * 手动切换深浅色时也能立即生效。
@@ -306,11 +371,17 @@ internal fun BrowserWebTab(
     url: String,
     onEditParams: (() -> Unit)? = null,
     editLabel: String = "参数",
-    adaptDark: Boolean = false
+    adaptDark: Boolean = false,
+    homeUrl: String = url,
+    userAgentSuffix: String = "",
+    autoReloginOnExpired: Boolean = false,
+    extraPageScript: ((WebView, String?) -> Unit)? = null
 ) {
     val appDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val useDark = adaptDark && appDark
     val currentDark by rememberUpdatedState(useDark)
+    val currentAutoRelogin by rememberUpdatedState(autoReloginOnExpired)
+    val currentPageScript by rememberUpdatedState(extraPageScript)
     val existing = remember(url) { cache.get(url) }
     var progress by remember(url) { mutableStateOf(if (existing != null) 100 else 0) }
     var canGoBack by remember(url) { mutableStateOf(existing?.canGoBack() == true) }
@@ -333,6 +404,8 @@ internal fun BrowserWebTab(
                 canGoBack = view?.canGoBack() == true
                 progress = 100
                 view?.let { applyWebDarkMode(it, currentDark) }
+                view?.let { if (currentAutoRelogin) injectAutoReloginScript(it) }
+                view?.let { currentPageScript?.invoke(it, loadedUrl) }
             }
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 canGoBack = view?.canGoBack() == true
@@ -342,6 +415,14 @@ internal fun BrowserWebTab(
 
     val webView = remember(url) {
         cache.obtain(url) { wv ->
+            if (userAgentSuffix.isNotBlank()) {
+                val base = runCatching { WebSettings.getDefaultUserAgent(wv.context) }.getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36"
+                if (!base.contains("wxwork", ignoreCase = true)) {
+                    wv.settings.userAgentString = base + userAgentSuffix
+                }
+            }
             runCatching { vm.syncCookiesToWebView() }
             bind(wv)
             if (adaptDark) applyWebDarkMode(wv, useDark)
@@ -375,8 +456,8 @@ internal fun BrowserWebTab(
                 onClick = {
                     if (webView.canGoBack()) {
                         webView.goBack()
-                    } else if (webView.url != url) {
-                        webView.loadUrl(url)
+                    } else if (webView.url != homeUrl) {
+                        webView.loadUrl(homeUrl)
                     }
                     canGoBack = webView.canGoBack()
                 },
@@ -384,7 +465,7 @@ internal fun BrowserWebTab(
                 contentPadding = compact
             ) { Text("返回") }
             OutlinedButton(onClick = { webView.reload() }, contentPadding = compact) { Text("刷新") }
-            OutlinedButton(onClick = { webView.loadUrl(url); canGoBack = false }, contentPadding = compact) { Text("首页") }
+            OutlinedButton(onClick = { webView.loadUrl(homeUrl); canGoBack = false }, contentPadding = compact) { Text("首页") }
         }
         key(webView) {
             AndroidView(
